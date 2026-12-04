@@ -1,4 +1,5 @@
 <?php
+// Trang quản lý danh sách kho, cũng nhận các yêu cầu AJAX từ chính trang.
 require_once __DIR__ . '/../../includes/auth.php';
 require_once __DIR__ . '/../../includes/init_warehouse_db.php';
 requireLogin();
@@ -30,6 +31,7 @@ if (isset($_REQUEST['ajax'])) {
     $action = $_REQUEST['action'] ?? '';
 
     // 1. LẤY TOÀN BỘ DANH SÁCH KHO & NHÂN VIÊN TỪ MYSQL
+    // Trả danh sách kho để trình duyệt cập nhật phần dữ liệu mà không cần tải lại cả trang.
     if ($action === 'get_data') {
         try {
             $empStmt = $db->query("SELECT MaNhanVien AS id, COALESCE(TenNhanVien, HoTen) AS name FROM NHANVIENQUANLYKHO ORDER BY MaNhanVien ASC");
@@ -65,6 +67,7 @@ if (isset($_REQUEST['ajax'])) {
     }
 
     // 2. XEM CHI TIẾT KHO & DANH SÁCH HÀNG TỒN TỪ BẢNG TONKHO & HANGHOA
+    // Đọc một kho theo mã để mở thông tin chi tiết.
     if ($action === 'detail') {
         $id = trim($_GET['id'] ?? '');
         try {
@@ -114,6 +117,7 @@ if (isset($_REQUEST['ajax'])) {
     }
 
     // 3. THÊM KHO MỚI (LƯU VÀO BẢNG KHO)
+    // POST tạo kho mới sau khi kiểm tra các trường người dùng đã nhập.
     if ($action === 'create' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $id = trim($_POST['id'] ?? '');
         $name = trim($_POST['name'] ?? '');
@@ -160,6 +164,7 @@ if (isset($_REQUEST['ajax'])) {
             $address = $area ? ($area . ' - Cụm Kho Công Nghiệp') : 'TP.HCM';
             $insertStmt->execute([$id, $name, $type, $area, $capacity, $employee, $address]);
 
+            // Đổi tên loại kho trong biểu mẫu sang mã dùng trong bảng warehouses.
             $typeMap = [
                 'Kho thành phẩm' => 'thanh_pham',
                 'Kho nguyên liệu' => 'nguyen_lieu',
@@ -241,6 +246,7 @@ if (isset($_REQUEST['ajax'])) {
     }
 
     // 5. KIỂM TRA ĐIỀU KIỆN NGỪNG HOẠT ĐỘNG (KIỂM TRA SỐ LƯỢNG TỒN BẢNG TONKHO)
+    // Kiểm tra điều kiện ngừng hoạt động trước khi trình duyệt yêu cầu xác nhận.
     if ($action === 'check_stop') {
         $id = trim($_GET['id'] ?? '');
         try {
@@ -258,6 +264,7 @@ if (isset($_REQUEST['ajax'])) {
 
             $stockStmt = $db->prepare("SELECT COALESCE(SUM(SoLuongTon), 0) AS total_stock FROM TONKHO WHERE MaKho = ?");
             $stockStmt->execute([$id]);
+            // fetchColumn() lấy một giá trị từ kết quả SELECT. Ở đây đó là tổng tồn của kho.
             $totalStock = (int)$stockStmt->fetchColumn();
 
             jsonResponse([
@@ -271,6 +278,7 @@ if (isset($_REQUEST['ajax'])) {
     }
 
     // 6. XÁC NHẬN NGỪNG HOẠT ĐỘNG KHO (UPDATE TRẠNG THÁI THÀNH 'Ngừng hoạt động')
+    // Thực hiện bước xác nhận ngừng hoạt động sau khi người dùng đồng ý.
     if ($action === 'confirm_stop' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $id = trim($_POST['id'] ?? '');
 
@@ -287,6 +295,7 @@ if (isset($_REQUEST['ajax'])) {
             $stockStmt->execute([$id]);
             $totalStock = (int)$stockStmt->fetchColumn();
 
+            // Kiểm tra tồn lại lúc xác nhận vì số lượng có thể đã đổi sau lần kiểm tra trước.
             if ($totalStock > 0) {
                 jsonResponse([
                     'success' => false,
@@ -397,52 +406,7 @@ $initialWarehouses = $whStmt->fetchAll();
 <body>
 
 <!-- ═══════════════ SIDEBAR (Đồng bộ toàn hệ thống) ═══════════════ -->
-<aside id="sidebar">
-  <div class="sidebar-brand">
-    <img src="/warehouse/assets/images/logo-icon.svg" alt="Logo" class="w-8 h-8 flex-shrink-0" />
-    <div class="min-w-0">
-      <div class="sidebar-title">Quản Lý Kho</div>
-      <div class="sidebar-subtitle">Hệ thống chuỗi kho</div>
-    </div>
-  </div>
-
-  <nav class="sidebar-nav">
-    <div class="nav-section">Tổng quan</div>
-    <a href="/warehouse/pages/dashboard.php" class="nav-item">
-      <i class="fa-solid fa-house"></i>
-      <span>Trang chủ</span>
-    </a>
-
-    <div class="nav-section">Quản lý kho bãi</div>
-    <a href="/warehouse/pages/warehouses/index.php" class="nav-item active">
-      <i class="fa-solid fa-warehouse"></i>
-      <span>Quản lý danh sách kho</span>
-    </a>
-    <a href="/warehouse/pages/shelves/index.php" class="nav-item">
-      <i class="fa-solid fa-cubes-stacked"></i>
-      <span>Quản lý kệ kho</span>
-    </a>
-
-    <div class="nav-section">Kiểm kê kho</div>
-    <a href="/warehouse/pages/inventory/explain.php" class="nav-item">
-      <i class="fa-solid fa-scale-unbalanced-flip"></i>
-      <span>Giải trình chênh lệch</span>
-    </a>
-
-    <div class="nav-section">Sự cố kho</div>
-    <a href="/warehouse/pages/incidents/handle.php" class="nav-item">
-      <i class="fa-solid fa-screwdriver-wrench"></i>
-      <span>Xử lý sự cố</span>
-    </a>
-  </nav>
-
-  <div class="sidebar-footer">
-    <a href="/warehouse/auth/logout.php" class="nav-item sidebar-logout-btn">
-      <i class="fa-solid fa-arrow-right-from-bracket"></i>
-      <span>Đăng xuất</span>
-    </a>
-  </div>
-</aside>
+<?php $activePage = 'warehouses'; require __DIR__ . '/../../includes/sidebar.php'; ?>
 
 <!-- Màn mờ mobile -->
 <div id="overlay" onclick="closeSidebar()"></div>
@@ -509,11 +473,17 @@ $initialWarehouses = $whStmt->fetchAll();
   <!-- Main Content -->
   <main class="dashboard-main dashboard-main-wide">
 
+    <div class="mb-3">
+      <a class="btn-secondary btn-sm" href="/warehouse/pages/dashboard.php">
+        <i class="fa-solid fa-arrow-left text-xs"></i>
+        Quay lại
+      </a>
+    </div>
+
     <!-- Header Tiêu đề & Nút + Thêm kho -->
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
       <div>
         <h1 class="text-xl font-bold text-gray-900">Quản lý danh sách kho</h1>
-        <p class="text-xs text-gray-500 mt-0.5">Theo dõi, thêm mới, cập nhật và ngừng hoạt động kho trong chuỗi hệ thống</p>
       </div>
       <button id="add" class="btn-primary">
         <i class="fa-solid fa-plus text-xs"></i>
@@ -532,7 +502,6 @@ $initialWarehouses = $whStmt->fetchAll();
           <span class="info-card-label">Tổng số kho</span>
         </div>
         <p class="info-card-val text-2xl" id="total">0</p>
-        <p class="info-card-desc">Tất cả kho trong hệ thống</p>
       </div>
 
       <!-- Thẻ 2: Đang hoạt động -->
@@ -544,7 +513,6 @@ $initialWarehouses = $whStmt->fetchAll();
           <span class="info-card-label">Đang hoạt động</span>
         </div>
         <p class="info-card-val text-2xl text-green-700" id="active">0</p>
-        <p class="info-card-desc">Sẵn sàng nhập, xuất & lưu trữ</p>
       </div>
 
       <!-- Thẻ 3: Ngừng hoạt động -->
@@ -556,7 +524,6 @@ $initialWarehouses = $whStmt->fetchAll();
           <span class="info-card-label">Ngừng hoạt động</span>
         </div>
         <p class="info-card-val text-2xl text-gray-600" id="inactive">0</p>
-        <p class="info-card-desc">Lưu trữ phục vụ tra cứu lịch sử</p>
       </div>
     </section>
 
@@ -661,11 +628,6 @@ $initialWarehouses = $whStmt->fetchAll();
     </div>
 
   </main>
-
-  <footer class="dashboard-footer">
-    © 2026 Hệ Thống Quản Lý Chuỗi Kho &nbsp;·&nbsp;
-    <a href="#">Hỗ trợ kỹ thuật</a>
-  </footer>
 </div>
 
 <!-- ═══════════════ MODAL THÊM KHO MỚI ═══════════════ -->
@@ -730,7 +692,6 @@ $initialWarehouses = $whStmt->fetchAll();
         <div class="form-group">
           <label class="form-label">Trạng thái kho</label>
           <input type="text" class="form-control" value="Hoạt động" readonly disabled>
-          <span class="text-[11px] text-gray-500">Trạng thái kho mới tự động gán là Hoạt động</span>
         </div>
 
         <div class="p-2.5 rounded bg-blue-50 border border-blue-200 text-blue-800 text-[11px] flex items-start gap-2">
@@ -1016,7 +977,7 @@ $initialWarehouses = $whStmt->fetchAll();
   // Tải dữ liệu mới nhất từ CSDL qua AJAX
   async function refreshData(keepPage = false) {
     try {
-      const res = await fetch('index.php?ajax=1&action=get_data');
+      const res = await fetch('manage_warehouses.php?ajax=1&action=get_data');
       const json = await res.json();
       if (json.success) {
         data = json.warehouses;
@@ -1151,7 +1112,7 @@ $initialWarehouses = $whStmt->fetchAll();
     fd.append('employee', employee);
 
     try {
-      const res = await fetch('index.php?ajax=1&action=create', { method: 'POST', body: fd });
+      const res = await fetch('manage_warehouses.php?ajax=1&action=create', { method: 'POST', body: fd });
       const json = await res.json();
       if (json.success) {
         closeModal('modalAdd');
@@ -1217,7 +1178,7 @@ $initialWarehouses = $whStmt->fetchAll();
     fd.append('employee', employee);
 
     try {
-      const res = await fetch('index.php?ajax=1&action=update', { method: 'POST', body: fd });
+      const res = await fetch('manage_warehouses.php?ajax=1&action=update', { method: 'POST', body: fd });
       const json = await res.json();
       if (json.success) {
         closeModal('modalEdit');
@@ -1238,7 +1199,7 @@ $initialWarehouses = $whStmt->fetchAll();
   // Màn hình 4: XEM CHI TIẾT KHO
   window.openDetailModal = async id => {
     try {
-      const res = await fetch(`index.php?ajax=1&action=detail&id=${encodeURIComponent(id)}`);
+      const res = await fetch(`manage_warehouses.php?ajax=1&action=detail&id=${encodeURIComponent(id)}`);
       const json = await res.json();
       if (!json.success) return toast(json.error || 'Không tìm thấy kho.', true);
 
@@ -1286,7 +1247,7 @@ $initialWarehouses = $whStmt->fetchAll();
     if (localWh.status !== 'Hoạt động') return toast('Kho này đã ngừng hoạt động.', true);
 
     try {
-      const res = await fetch(`index.php?ajax=1&action=check_stop&id=${encodeURIComponent(id)}`);
+      const res = await fetch(`manage_warehouses.php?ajax=1&action=check_stop&id=${encodeURIComponent(id)}`);
       const json = await res.json();
       if (!json.success) return toast(json.error || 'Có lỗi xảy ra.', true);
 
@@ -1324,7 +1285,7 @@ $initialWarehouses = $whStmt->fetchAll();
     fd.append('id', pendingStopWhId);
 
     try {
-      const res = await fetch('index.php?ajax=1&action=confirm_stop', { method: 'POST', body: fd });
+      const res = await fetch('manage_warehouses.php?ajax=1&action=confirm_stop', { method: 'POST', body: fd });
       const json = await res.json();
       closeModal('modalStopConfirm');
       if (json.success) {

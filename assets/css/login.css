@@ -1,24 +1,54 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
 /* Assets/css/login.css
-   Bảng màu:
-   - Đỏ đậm (Nhấn): #B91C1C
-   - Trắng (Nền chính): #FFFFFF
-   - Xám nhạt (Nền trang): #F3F4F6
-   - Xám đậm (Chữ): #1F2937
-   - Phông chữ: Arial, sans-serif
-   - Không đổ bóng
+   Bảng màu quy chuẩn:
+   - #1565C0 : Xanh dương đậm (Màu chủ đạo)
+   - #42A5F5 : Xanh dương nhạt (Nút chức năng)
+   - #FFFFFF : Trắng (Nền nội dung)
+   - #F1F5F9 : Xám nhạt (Nền tổng thể)
+   - #1E293B : Xám đen (Chữ chính)
 */
+:root {
+  --bd-bg: #F1F5F9;
+  --bd-surface: #FFFFFF;
+  --bd-border: rgba(30, 41, 59, 0.09);
+  --bd-border-strong: rgba(30, 41, 59, 0.16);
+  --bd-text: #1E293B;
+  --bd-text-secondary: #475569;
+  --bd-text-muted: #64748B;
+  --bd-primary: #1565C0;
+  --bd-btn-action: #42A5F5;
+  --bd-btn-action-hover: #1E88E5;
+  --bd-focus-border: #1565C0;
+  --bd-focus-ring: 0 0 0 3px rgba(21, 101, 192, 0.16);
+  --bd-shadow-card:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 6px 16px -4px rgba(15, 23, 42, 0.08),
+    0 0 0 1px rgba(15, 23, 42, 0.06);
+  --bd-shadow-btn-action:
+    0 1px 2px rgba(21, 101, 192, 0.2),
+    0 0 0 1px rgba(66, 165, 245, 0.9),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  --bd-ease: cubic-bezier(0.165, 0.84, 0.44, 1);
+}
 
 * {
   box-sizing: border-box;
-  box-shadow: none !important;
-  text-shadow: none !important;
 }
 
 body, button, input, select, textarea, h1, h2, h3, h4, h5, h6, p, span, a, label {
-  font-family: Arial, sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
-/* Đảm bảo Font Awesome hiển thị chính xác, không bị Arial ghi đè */
+body {
+  background-color: var(--bd-bg);
+  color: var(--bd-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Đảm bảo Font Awesome hiển thị chính xác */
 .fa, .fas, .fa-solid, .far, .fa-regular, .fab, .fa-brands, [class*="fa-"] {
   font-family: "Font Awesome 6 Free", "Font Awesome 6 Brands", "FontAwesome" !important;
   font-style: normal;
@@ -27,73 +57,82 @@ body, button, input, select, textarea, h1, h2, h3, h4, h5, h6, p, span, a, label
   line-height: 1;
 }
 
+.bd-card {
+  background: var(--bd-surface);
+  border-radius: 12px;
+  box-shadow: var(--bd-shadow-card);
+}
+
 .logo-badge {
-  width: 54px;
-  height: 54px;
-  border-radius: 8px;
+  width: 50px;
+  height: 50px;
+  border-radius: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
   margin-bottom: 12px;
-  background-color: #B91C1C;
+  background-color: var(--bd-primary);
 }
 
 .logo-icon {
   color: #FFFFFF;
-  font-size: 24px;
+  font-size: 22px;
 }
 
 .kv-input {
   width: 100%;
-  padding: 10px 14px 10px 38px;
-  border: 1px solid #D1D5DB;
-  border-radius: 6px;
-  font-size: 14px;
-  font-family: Arial, sans-serif;
-  color: #1F2937;
-  background: #FFFFFF;
+  padding: 9px 12px 9px 38px;
+  border: 1px solid var(--bd-border-strong);
+  border-radius: 8px;
+  font-size: 13.5px;
+  color: var(--bd-text);
+  background: var(--bd-surface);
   outline: none;
-  transition: border-color 0.15s;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  transition: border-color 0.15s var(--bd-ease), box-shadow 0.15s var(--bd-ease);
 }
 
 .kv-input:focus {
-  border-color: #B91C1C;
-  border-width: 2px;
-  padding: 9px 13px 9px 37px;
+  border-color: var(--bd-focus-border);
+  box-shadow: var(--bd-focus-ring);
 }
 
 .kv-input::placeholder {
-  color: #9CA3AF;
+  color: #94A3B8;
 }
 
 .kv-btn {
   width: 100%;
-  padding: 11px;
-  border: 1px solid #B91C1C;
-  border-radius: 6px;
-  background: #B91C1C;
+  padding: 10px 16px;
+  border: none;
+  border-radius: 8px;
+  background: var(--bd-btn-action);
   color: #FFFFFF;
-  font-size: 15px;
-  font-family: Arial, sans-serif;
-  font-weight: bold;
+  font-size: 14px;
+  font-weight: 600;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  transition: background 0.15s, border-color 0.15s;
+  box-shadow: var(--bd-shadow-btn-action);
+  transition: background-color 0.15s var(--bd-ease), transform 0.12s var(--bd-ease);
 }
 
 .kv-btn:hover {
-  background: #991B1B;
-  border-color: #991B1B;
+  background: var(--bd-btn-action-hover);
+}
+
+.kv-btn:active {
+  transform: scale(0.985);
 }
 
 .link-accent {
-  color: #B91C1C;
-  font-size: 14px;
-  font-family: Arial, sans-serif;
+  color: var(--bd-primary);
+  font-size: 13px;
+  font-weight: 500;
   text-decoration: none;
+  transition: color 0.15s var(--bd-ease);
 }
 
 .link-accent:hover {

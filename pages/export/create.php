@@ -3,13 +3,14 @@ require_once __DIR__ . '/../../includes/auth.php';
 require_once __DIR__ . '/../../includes/export_helper.php';
 requireLogin();
 
+// Chỉ nhân viên kho được vào trang lập phiếu xuất.
 if (!isStaff()) {
     header('Location: /warehouse/pages/dashboard.php');
     exit;
 }
 
 $user = getCurrentUser();
-$initials = mb_strtoupper(mb_substr($user['name'], 0, 1));
+$initials = getUserInitials($user['name']);
 $maKhoNhanVien = $user['warehouse_id'] ?? 'KTP01';
 
 $db = getDB();
@@ -19,8 +20,9 @@ unset($_SESSION['flash_success'], $_SESSION['flash_error']);
 
 $maPhieuYeuCau = trim($_GET['id'] ?? '');
 
+// Trang cần mã phiếu yêu cầu để biết phải lập phiếu cho yêu cầu nào.
 if (empty($maPhieuYeuCau)) {
-    header('Location: /warehouse/pages/export/index.php');
+    header('Location: /warehouse/pages/export/requests.php');
     exit;
 }
 
@@ -37,7 +39,7 @@ $yeuCau = $stmtYc->fetch();
 
 if (!$yeuCau) {
     $_SESSION['flash_error'] = 'Không tìm thấy phiếu yêu cầu xuất kho hoặc bạn không có quyền truy cập kho này.';
-    header('Location: /warehouse/pages/export/index.php');
+    header('Location: /warehouse/pages/export/requests.php');
     exit;
 }
 
@@ -45,19 +47,19 @@ if (!$yeuCau) {
 // Yêu cầu "Từ chối" hoặc "Chờ duyệt" hoặc đã lập phiếu tuyệt đối không được phép
 if ($yeuCau['TrangThaiYeuCau'] === 'Từ chối') {
     $_SESSION['flash_error'] = 'Yêu cầu xuất kho này đã bị TỪ CHỐI, tuyệt đối không được phép lập phiếu xuất kho!';
-    header('Location: /warehouse/pages/export/index.php');
+    header('Location: /warehouse/pages/export/requests.php');
     exit;
 }
 
 if ($yeuCau['TrangThaiYeuCau'] !== 'Đã duyệt') {
     $_SESSION['flash_error'] = 'Yêu cầu xuất kho đang ở trạng thái "' . $yeuCau['TrangThaiYeuCau'] . '". Chỉ các yêu cầu có trạng thái "Đã duyệt" mới được phép lập phiếu xuất kho!';
-    header('Location: /warehouse/pages/export/index.php');
+    header('Location: /warehouse/pages/export/requests.php');
     exit;
 }
 
 if (!empty($yeuCau['DaCoPhieuXuat'])) {
     $_SESSION['flash_error'] = 'Yêu cầu xuất kho này đã được lập phiếu xuất (' . $yeuCau['DaCoPhieuXuat'] . ') trước đó.';
-    header('Location: /warehouse/pages/export/index.php');
+    header('Location: /warehouse/pages/export/requests.php');
     exit;
 }
 
@@ -99,24 +101,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // Kiểm tra chặt chẽ: chỉ trạng thái "Đã duyệt" và chưa lập phiếu mới được phép
         if ($yeuCau['TrangThaiYeuCau'] === 'Từ chối') {
             $_SESSION['flash_error'] = 'Yêu cầu xuất kho này đã bị TỪ CHỐI, tuyệt đối không được phép lập phiếu xuất kho!';
-            header('Location: /warehouse/pages/export/index.php');
+            header('Location: /warehouse/pages/export/requests.php');
             exit;
         }
 
         if ($yeuCau['TrangThaiYeuCau'] !== 'Đã duyệt') {
             $_SESSION['flash_error'] = 'Chỉ các yêu cầu xuất kho có trạng thái "Đã duyệt" mới được phép lập phiếu!';
-            header('Location: /warehouse/pages/export/index.php');
+            header('Location: /warehouse/pages/export/requests.php');
             exit;
         }
 
         if (!empty($yeuCau['DaCoPhieuXuat'])) {
             $_SESSION['flash_error'] = 'Yêu cầu xuất kho này đã được lập phiếu xuất trước đó.';
-            header('Location: /warehouse/pages/export/index.php');
+            header('Location: /warehouse/pages/export/requests.php');
             exit;
         }
 
         // BẮT ĐẦU TRANSACTION ĐỂ ĐỒNG BỘ TUYỆT ĐỐI
         try {
+            // Lưu phiếu xuất và cập nhật tồn kho trong cùng giao dịch để có thể hoàn tác nếu gặp lỗi.
             $db->beginTransaction();
 
             // Kiểm tra lại tồn kho thời gian thực
@@ -145,6 +148,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 foreach ($freshBatches as $fb) {
                     $totalStock += (int)$fb['SoLuongTon'];
                     if ($rem > 0) {
+                        // Lấy tối đa số còn trong lô hoặc số còn thiếu. Biến $rem theo dõi phần cần lấy từ các lô tiếp theo.
                         $take = min((int)$fb['SoLuongTon'], $rem);
                         $batchAllocations[] = [
                             'MaLo' => $fb['MaLo'],
@@ -227,11 +231,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ");
             $stmtUpdateYc->execute([$maPhieuYeuCau]);
 
+            // commit() lưu các thay đổi của phiếu xuất và tồn kho sau khi mọi bước đã chạy xong.
             $db->commit();
 
             // 7 & 8: Thông báo thành công và hiển thị mã phiếu xuất kho vừa tạo
             $_SESSION['flash_success'] = "Lập phiếu xuất kho thành công! Mã phiếu xuất kho vừa được tạo: <strong>{$maPhieuMoi}</strong>";
-            header('Location: /warehouse/pages/export/index.php');
+            // Chuyển về danh sách bằng một yêu cầu mới để tránh gửi lại biểu mẫu khi tải lại trang.
+            header('Location: /warehouse/pages/export/requests.php');
             exit;
 
         } catch (Exception $e) {
@@ -258,42 +264,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <body>
 
 <!-- ═══════════════ SIDEBAR ═══════════════ -->
-<aside id="sidebar">
-  <div class="sidebar-brand">
-    <img src="/warehouse/assets/images/logo-icon.svg" alt="Logo" class="w-8 h-8 flex-shrink-0" />
-    <div class="min-w-0">
-      <div class="sidebar-title">Quản Lý Kho</div>
-      <div class="sidebar-subtitle">Hệ thống chuỗi kho</div>
-    </div>
-  </div>
-
-  <nav class="sidebar-nav">
-    <div class="nav-section">Tổng quan</div>
-    <a href="/warehouse/pages/dashboard.php" class="nav-item">
-      <i class="fa-solid fa-house"></i>
-      <span>Trang chủ</span>
-    </a>
-
-    <div class="nav-section">Nghiệp vụ xuất kho</div>
-    <a href="/warehouse/pages/export/index.php" class="nav-item active">
-      <i class="fa-solid fa-file-invoice"></i>
-      <span>Lập phiếu xuất kho</span>
-    </a>
-
-    <div class="nav-section">Sự cố kho</div>
-    <a href="/warehouse/pages/incidents/report.php" class="nav-item">
-      <i class="fa-solid fa-triangle-exclamation"></i>
-      <span>Báo cáo sự cố</span>
-    </a>
-  </nav>
-
-  <div class="sidebar-footer">
-    <a href="/warehouse/auth/logout.php" class="nav-item sidebar-logout-btn">
-      <i class="fa-solid fa-arrow-right-from-bracket"></i>
-      <span>Đăng xuất</span>
-    </a>
-  </div>
-</aside>
+<?php $activePage = 'export'; require __DIR__ . '/../../includes/sidebar.php'; ?>
 
 <div id="overlay" onclick="closeSidebar()"></div>
 
@@ -301,62 +272,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <div id="main-wrap">
 
   <!-- Topbar -->
-  <header id="topbar">
-    <button onclick="toggleSidebar()" class="lg:hidden p-1.5 rounded hover:bg-gray-100 text-gray-700 mr-1">
-      <i class="fa-solid fa-bars text-base"></i>
-    </button>
-
-    <div class="flex items-center gap-1.5 text-sm flex-1 min-w-0">
-      <a href="/warehouse/pages/dashboard.php" class="text-gray-400 hover:text-red-700">
-        <i class="fa-solid fa-house text-xs"></i>
-      </a>
-      <span class="text-gray-400">/</span>
-      <a href="/warehouse/pages/export/index.php" class="text-gray-400 hover:text-red-700">
-        Yêu cầu xuất kho
-      </a>
-      <span class="text-gray-400">/</span>
-      <span class="breadcrumb-label">Lập phiếu xuất</span>
-    </div>
-
-    <div class="flex items-center gap-3">
-      <div class="hidden sm:flex badge-branch">
-        <i class="fa-solid fa-location-dot text-xs" style="color: #B91C1C;"></i>
-        <span><?= htmlspecialchars($user['warehouse_name']) ?></span>
-      </div>
-
-      <!-- User Dropdown -->
-      <div class="relative" id="userDropWrap">
-        <button id="userDropBtn" onclick="toggleDrop()" class="flex items-center gap-2 pl-1 pr-3 py-1 rounded border border-transparent hover:border-gray-300">
-          <div class="kv-avatar w-7 h-7 text-xs flex-shrink-0"><?= $initials ?></div>
-          <div class="hidden sm:block text-left leading-tight">
-            <p class="text-xs font-bold text-gray-800 whitespace-nowrap"><?= htmlspecialchars($user['name']) ?></p>
-          </div>
-          <i class="fa-solid fa-chevron-down text-gray-500 hidden sm:block text-[10px]"></i>
-        </button>
-
-        <div id="userDrop">
-          <div class="user-drop-header">
-            <div class="flex items-center gap-2.5">
-              <div class="kv-avatar w-9 h-9 text-sm flex-shrink-0"><?= $initials ?></div>
-              <div class="min-w-0">
-                <p class="text-sm font-bold text-gray-900 truncate"><?= htmlspecialchars($user['name']) ?></p>
-                <p class="text-xs text-gray-500 truncate"><?= htmlspecialchars($user['username']) ?></p>
-                <span class="<?= getRoleBadgeClass($user['role']) ?> inline-block mt-1">
-                  <?= getRoleLabel($user['role']) ?>
-                </span>
-              </div>
-            </div>
-          </div>
-          <div class="user-drop-body">
-            <a href="/warehouse/auth/logout.php" class="user-drop-logout">
-              <i class="fa-solid fa-arrow-right-from-bracket text-xs w-4 text-center"></i>
-              <span>Đăng xuất</span>
-            </a>
-          </div>
-        </div>
-      </div>
-    </div>
-  </header>
+  <?php renderTopbar([['label' => 'Yêu cầu xuất kho', 'url' => '/warehouse/pages/export/requests.php'], ['label' => 'Lập phiếu xuất']]); ?>
 
   <!-- Main Content -->
   <main class="dashboard-main dashboard-main-wide">
@@ -374,14 +290,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       <div>
         <h3 class="action-title">
           <i class="fa-solid fa-file-invoice" style="color: #B91C1C;"></i>
-          Chi Tiết Yêu Cầu Xuất Kho & Kiểm Tra Tồn Kho
+          Chi tiết yêu cầu xuất kho & kiểm tra tồn kho
         </h3>
-        <p class="action-desc">
-          Thông tin chi tiết yêu cầu xuất kho và danh sách các lô hàng xuất kho.
-        </p>
       </div>
       <div>
-        <a href="/warehouse/pages/export/index.php" class="btn-secondary inline-flex items-center gap-1.5">
+        <a href="/warehouse/pages/export/requests.php" class="btn-secondary inline-flex items-center gap-1.5">
           <i class="fa-solid fa-arrow-left text-xs"></i>
           Quay lại danh sách
         </a>
@@ -393,7 +306,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       <div class="table-card-header">
         <div class="table-card-title">
           <i class="fa-solid fa-circle-info" style="color: #B91C1C;"></i>
-          Thông Tin Phiếu Yêu Cầu Xuất Kho
+          Thông tin phiếu yêu cầu xuất kho
         </div>
         <div>
           <?php if ($yeuCau['TrangThaiYeuCau'] === 'Chờ duyệt'): ?>
@@ -555,7 +468,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <i class="fa-solid fa-clipboard-check text-red-700"></i>
             Thông Tin Phiếu Xuất Kho Dự Kiến Phát Sinh
           </h4>
-          <p class="text-xs text-gray-500 mt-0.5">Các thông tin sẽ tự động được hệ thống ghi nhận khi xác nhận lập phiếu.</p>
         </div>
         <div>
           <?php if ($canExportAll): ?>
@@ -618,11 +530,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </section>
 
   </main>
-
-  <footer class="dashboard-footer">
-    © 2026 Hệ Thống Quản Lý Chuỗi Kho &nbsp;·&nbsp;
-    <a href="#">Hỗ trợ kỹ thuật</a>
-  </footer>
 </div>
 
 <!-- ═══════════════ MODAL XÁC NHẬN LẬP PHIẾU XUẤT KHO ═══════════════ -->
@@ -631,7 +538,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <div class="modal-box-header">
       <div class="modal-box-title text-red-700">
         <i class="fa-solid fa-clipboard-question"></i>
-        Xác Nhận Lập Phiếu Xuất Kho
+        Xác nhận lập phiếu xuất kho
       </div>
       <button type="button" class="close-btn" onclick="closeConfirmExportModal()">
         <i class="fa-solid fa-xmark"></i>
@@ -676,7 +583,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <div class="modal-box-header">
       <div class="modal-box-title text-red-700">
         <i class="fa-solid fa-circle-question"></i>
-        Xác Nhận Hủy Lập Phiếu
+        Xác nhận hủy lập phiếu
       </div>
       <button type="button" class="close-btn" onclick="closeCancelModal()">
         <i class="fa-solid fa-xmark"></i>
@@ -694,7 +601,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     <div class="modal-box-footer">
       <button type="button" class="btn-secondary" onclick="closeCancelModal()">Đóng</button>
-      <a href="/warehouse/pages/export/index.php" class="btn-primary" style="background: #1F2937; border-color: #1F2937;">
+      <a href="/warehouse/pages/export/requests.php" class="btn-primary" style="background: #1F2937; border-color: #1F2937;">
         <i class="fa-solid fa-check text-xs mr-1"></i>
         Xác nhận hủy
       </a>

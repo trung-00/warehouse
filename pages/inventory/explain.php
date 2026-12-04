@@ -1,4 +1,5 @@
 <?php
+// Trang để quản lý kho nhập lý do chênh lệch và gửi biên bản đi phê duyệt.
 require_once __DIR__ . '/../../includes/auth.php';
 requireLogin();
 
@@ -42,6 +43,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         try {
+            // Lưu các nội dung giải trình và trạng thái biên bản trong cùng một giao dịch.
             $db->beginTransaction();
 
             // 1. Kiểm tra biên bản tồn tại và đang ở trạng thái 'Có chênh lệch'
@@ -74,6 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 WHERE MaBienBanKiemKe = ? AND ChenhLech != 0
             ");
             $stmtRows->execute([$maBienBan]);
+            // fetchAll() lấy những dòng chênh lệch từ cơ sở dữ liệu để đối chiếu với dữ liệu người dùng gửi.
             $diffRows = $stmtRows->fetchAll();
 
             if (empty($diffRows)) {
@@ -161,6 +164,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmtNotif->execute([$notifTitle, $notifMsg]);
 
             // Commit transaction
+            // Lưu giải trình, trạng thái chờ duyệt và thông báo cho Ban Giám Đốc cùng một lần.
             $db->commit();
 
             echo json_encode([
@@ -317,48 +321,7 @@ if (!empty($viewId)) {
 <body>
 
 <!-- ═══════════════ SIDEBAR ═══════════════ -->
-<aside id="sidebar">
-  <div class="sidebar-brand">
-    <img src="/warehouse/assets/images/logo-icon.svg" alt="Logo" class="w-8 h-8 flex-shrink-0" />
-    <div class="min-w-0">
-      <div class="sidebar-title">Quản Lý Kho</div>
-      <div class="sidebar-subtitle">Hệ thống chuỗi kho</div>
-    </div>
-  </div>
-
-  <nav class="sidebar-nav">
-    <div class="nav-section">Tổng quan</div>
-    <a href="/warehouse/pages/dashboard.php" class="nav-item">
-      <i class="fa-solid fa-house"></i>
-      <span>Trang chủ</span>
-    </a>
-
-    <div class="nav-section">Quản lý kho bãi</div>
-    <a href="/warehouse/pages/shelves/index.php" class="nav-item">
-      <i class="fa-solid fa-cubes-stacked"></i>
-      <span>Quản lý kệ kho</span>
-    </a>
-
-    <div class="nav-section">Kiểm kê kho</div>
-    <a href="/warehouse/pages/inventory/explain.php" class="nav-item active">
-      <i class="fa-solid fa-scale-unbalanced-flip"></i>
-      <span>Giải trình chênh lệch</span>
-    </a>
-
-    <div class="nav-section">Sự cố kho</div>
-    <a href="/warehouse/pages/incidents/handle.php" class="nav-item">
-      <i class="fa-solid fa-screwdriver-wrench"></i>
-      <span>Xử lý sự cố</span>
-    </a>
-  </nav>
-
-  <div class="sidebar-footer">
-    <a href="/warehouse/auth/logout.php" class="nav-item sidebar-logout-btn">
-      <i class="fa-solid fa-arrow-right-from-bracket"></i>
-      <span>Đăng xuất</span>
-    </a>
-  </div>
-</aside>
+<?php $activePage = 'inventory-explain'; require __DIR__ . '/../../includes/sidebar.php'; ?>
 
 <div id="overlay" onclick="closeSidebar()"></div>
 
@@ -416,6 +379,13 @@ if (!empty($viewId)) {
   <!-- NỘI DUNG CHÍNH -->
   <main class="dashboard-main">
 
+    <div class="mb-3">
+      <a class="btn-secondary btn-sm" href="/warehouse/pages/dashboard.php">
+        <i class="fa-solid fa-arrow-left text-xs"></i>
+        Quay lại
+      </a>
+    </div>
+
     <?php if (isset($_SESSION['flash_error'])): ?>
       <div class="mb-4 p-3 bg-red-50 border border-red-200 text-red-800 rounded text-xs flex items-center gap-2">
         <i class="fa-solid fa-triangle-exclamation text-red-600"></i>
@@ -431,7 +401,6 @@ if (!empty($viewId)) {
       <section class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
         <div>
           <h1 class="text-xl font-bold text-gray-900 uppercase tracking-wide">GIẢI TRÌNH CHÊNH LỆCH KIỂM KÊ</h1>
-          <p class="text-xs text-gray-500 mt-1">Danh sách biên bản kiểm kê có chênh lệch số lượng cần Quản lý kho giải trình nguyên nhân trước khi gửi Ban Giám Đốc phê duyệt.</p>
         </div>
       </section>
 
@@ -575,7 +544,6 @@ if (!empty($viewId)) {
           <h1 class="text-xl font-bold text-gray-900 uppercase tracking-wide">
             CHI TIẾT BIÊN BẢN KIỂM KÊ: <?= htmlspecialchars($currentAudit['MaBienBanKiemKe']) ?>
           </h1>
-          <p class="text-xs text-gray-500 mt-1">Vui lòng giải trình nguyên nhân cho từng dòng hàng hóa có phát sinh chênh lệch trước khi gửi Ban Giám Đốc phê duyệt.</p>
         </div>
         <div>
           <button type="button" onclick="openCancelModal()" class="btn-secondary inline-flex items-center gap-1.5 text-xs font-bold">
@@ -1039,10 +1007,6 @@ if (!empty($viewId)) {
     <?php endif; ?>
 
   </main>
-
-  <footer class="dashboard-footer">
-    © 2026 Hệ Thống Quản Lý Chuỗi Kho &nbsp;·&nbsp; Module Giải Trình Chênh Lệch Kiểm Kê
-  </footer>
 </div>
 
 <script>

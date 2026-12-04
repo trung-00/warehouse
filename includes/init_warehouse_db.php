@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../config/database.php';
 
+// Kiểm tra và tạo cấu trúc dữ liệu quản lý kho khi chức năng được gọi.
 function initWarehouseDb() {
     static $initialized = false;
     if ($initialized) return;

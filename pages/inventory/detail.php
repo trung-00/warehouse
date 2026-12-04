@@ -1,4 +1,5 @@
 <?php
+// Trang chi tiết để Ban Giám Đốc xem dữ liệu và duyệt hoặc từ chối biên bản.
 require_once __DIR__ . '/../../includes/auth.php';
 requireLogin();
 
@@ -18,8 +19,9 @@ unset($_SESSION['flash_success'], $_SESSION['flash_error']);
 
 $maBienBan = trim($_GET['id'] ?? '');
 
+// Mã biên bản trên URL xác định dữ liệu chi tiết cần đọc.
 if (empty($maBienBan)) {
-    header('Location: /warehouse/pages/inventory/index.php');
+    header('Location: /warehouse/pages/inventory/audit_reports.php');
     exit;
 }
 
@@ -35,7 +37,7 @@ $bienBan = $stmt->fetch();
 
 if (!$bienBan) {
     $_SESSION['flash_error'] = 'Không tìm thấy biên bản kiểm kê yêu cầu.';
-    header('Location: /warehouse/pages/inventory/index.php');
+    header('Location: /warehouse/pages/inventory/audit_reports.php');
     exit;
 }
 
@@ -58,6 +60,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $thoiGianDuyet = date('Y-m-d H:i:s');
 
         try {
+            // Dùng giao dịch để các thay đổi khi duyệt được lưu cùng nhau.
             $db->beginTransaction();
 
             // Lấy danh sách hàng hóa trong chi tiết biên bản để cập nhật tồn kho
@@ -113,6 +116,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 "Ban Giám Đốc ({$user['name']}) đã phê duyệt biên bản kiểm kê {$maBienBan}. Số liệu tồn kho đã được điều chỉnh theo thực tế. Ý kiến chỉ đạo: " . ($yKienChiDao ?: 'Không có')
             );
 
+            // Lưu thay đổi tồn kho và trạng thái duyệt trước khi chuyển trang.
             $db->commit();
             $_SESSION['flash_success'] = "Phê duyệt chênh lệch kiểm kê thành công!";
             header('Location: /warehouse/pages/inventory/detail.php?id=' . urlencode($maBienBan));
@@ -129,6 +133,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     // 2. TỪ CHỐI PHÊ DUYỆT
+    // Khi từ chối, xử lý lý do và cập nhật lại trạng thái của biên bản.
     if ($action === 'reject_audit') {
         if ($bienBan['TrangThai'] !== 'Chờ phê duyệt') {
             $_SESSION['flash_error'] = 'Biên bản này không ở trạng thái "Chờ phê duyệt".';
@@ -136,6 +141,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit;
         }
 
+        // Đọc lý do được chọn, nội dung bổ sung và ý kiến của người duyệt từ form từ chối.
         $lyDoChon       = trim($_POST['lyDoTuChoi'] ?? '');
         $noiDungKhac    = trim($_POST['noiDungLyDoKhac'] ?? '');
         $yKienChiDao    = trim($_POST['yKienChiDaoReject'] ?? '');
@@ -224,36 +230,7 @@ $nguyenNhanList = $stmtNN->fetchAll();
 <body>
 
 <!-- ═══════════════ SIDEBAR ═══════════════ -->
-<aside id="sidebar">
-  <div class="sidebar-brand">
-    <img src="/warehouse/assets/images/logo-icon.svg" alt="Logo" class="w-8 h-8 flex-shrink-0" />
-    <div class="min-w-0">
-      <div class="sidebar-title">Quản Lý Kho</div>
-      <div class="sidebar-subtitle">Hệ thống chuỗi kho</div>
-    </div>
-  </div>
-
-  <nav class="sidebar-nav">
-    <div class="nav-section">Tổng quan</div>
-    <a href="/warehouse/pages/dashboard.php" class="nav-item">
-      <i class="fa-solid fa-house"></i>
-      <span>Trang chủ</span>
-    </a>
-
-    <div class="nav-section">Kiểm kê & Phê duyệt</div>
-    <a href="/warehouse/pages/inventory/index.php" class="nav-item active">
-      <i class="fa-solid fa-clipboard-check"></i>
-      <span>Phê duyệt kiểm kê</span>
-    </a>
-  </nav>
-
-  <div class="sidebar-footer">
-    <a href="/warehouse/auth/logout.php" class="nav-item sidebar-logout-btn">
-      <i class="fa-solid fa-arrow-right-from-bracket"></i>
-      <span>Đăng xuất</span>
-    </a>
-  </div>
-</aside>
+<?php $activePage = 'inventory-review'; require __DIR__ . '/../../includes/sidebar.php'; ?>
 
 <div id="overlay" onclick="closeSidebar()"></div>
 
@@ -271,7 +248,7 @@ $nguyenNhanList = $stmtNN->fetchAll();
         <i class="fa-solid fa-house text-xs"></i>
       </a>
       <span class="text-gray-400">/</span>
-      <a href="/warehouse/pages/inventory/index.php" class="text-gray-400 hover:text-red-700">
+      <a href="/warehouse/pages/inventory/audit_reports.php" class="text-gray-400 hover:text-red-700">
         Phê duyệt kiểm kê
       </a>
       <span class="text-gray-400">/</span>
@@ -341,14 +318,11 @@ $nguyenNhanList = $stmtNN->fetchAll();
       <div>
         <h3 class="action-title">
           <i class="fa-solid fa-file-signature" style="color: #B91C1C;"></i>
-          Chi Tiết Biên Bản Chênh Lệch Kiểm Kê
+          Chi tiết biên bản chênh lệch kiểm kê
         </h3>
-        <p class="action-desc">
-          Xem xét số liệu chênh lệch, nội dung giải trình từ Quản lý kho và đưa ra quyết định phê duyệt hoặc từ chối.
-        </p>
       </div>
       <div>
-        <a href="/warehouse/pages/inventory/index.php" class="btn-secondary inline-flex items-center gap-1.5">
+        <a href="/warehouse/pages/inventory/audit_reports.php" class="btn-secondary inline-flex items-center gap-1.5">
           <i class="fa-solid fa-arrow-left text-xs"></i>
           Quay lại danh sách
         </a>
@@ -541,7 +515,6 @@ $nguyenNhanList = $stmtNN->fetchAll();
           <i class="fa-solid fa-pen-nib text-indigo-700"></i>
           Tiếp Nhận Chỉ Đạo & Quyết Định Phê Duyệt (Ban Giám Đốc)
         </h4>
-        <p class="text-xs text-gray-500 mt-0.5">Nhập ý kiến chỉ đạo xử lý trách nhiệm hoặc khắc phục chênh lệch kiểm kê.</p>
       </div>
 
       <form method="POST" id="formAuditAction" action="/warehouse/pages/inventory/detail.php?id=<?= urlencode($maBienBan) ?>">
@@ -560,7 +533,7 @@ $nguyenNhanList = $stmtNN->fetchAll();
         <!-- Các nút thao tác -->
         <div class="flex items-center justify-between pt-3 border-t">
           <!-- Nút Quay lại -->
-          <a href="/warehouse/pages/inventory/index.php" class="btn-secondary inline-flex items-center gap-1.5">
+          <a href="/warehouse/pages/inventory/audit_reports.php" class="btn-secondary inline-flex items-center gap-1.5">
             <i class="fa-solid fa-arrow-left text-xs"></i>
             Quay lại
           </a>
@@ -589,11 +562,6 @@ $nguyenNhanList = $stmtNN->fetchAll();
     </section>
 
   </main>
-
-  <footer class="dashboard-footer">
-    © 2026 Hệ Thống Quản Lý Chuỗi Kho &nbsp;·&nbsp;
-    <a href="#">Hỗ trợ kỹ thuật</a>
-  </footer>
 </div>
 
 <!-- ═══════════════ MODAL POPUP: TỪ CHỐI PHÊ DUYỆT (LUỒNG THAY THẾ) ═══════════════ -->
@@ -602,7 +570,7 @@ $nguyenNhanList = $stmtNN->fetchAll();
     <div class="modal-box-header">
       <div class="modal-box-title text-red-700">
         <i class="fa-solid fa-triangle-exclamation"></i>
-        Từ Chối Phê Duyệt Chênh Lệch Kiểm Kê
+        Từ chối phê duyệt chênh lệch kiểm kê
       </div>
       <button type="button" class="close-btn" onclick="closeRejectModal()">
         <i class="fa-solid fa-xmark"></i>

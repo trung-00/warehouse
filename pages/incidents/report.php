@@ -9,7 +9,7 @@ if (!isStaff()) {
 }
 
 $user = getCurrentUser();
-$initials = mb_strtoupper(mb_substr($user['name'], 0, 1));
+$initials = getUserInitials($user['name']);
 $unreadCount = getUnreadNotificationCount($user['role'], $user['id']);
 
 $db = getDB();
@@ -21,21 +21,22 @@ unset($_SESSION['flash_success'], $_SESSION['flash_error']);
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
 
-    // BƯỚC 1: Nhân viên tạo và gửi báo cáo sự cố (Trạng thái: Chờ duyệt)
+    // BƯỚC 1: Nhân viên tạo và gửi báo cáo sự cố (Trạng thái ban đầu: Chờ duyệt)
     if ($action === 'create_incident') {
         $batch_code        = trim($_POST['batch_code'] ?? '');
         $batch_name        = trim($_POST['batch_name'] ?? '');
         $unit              = trim($_POST['unit'] ?? '');
         $incident_name     = trim($_POST['incident_name'] ?? '');
         $affected_quantity = (int)($_POST['affected_quantity'] ?? 0);
+        $solution          = trim($_POST['solution'] ?? '');
         $description       = trim($_POST['description'] ?? '');
 
         if (empty($batch_code) || empty($batch_name) || empty($unit) || empty($incident_name) || $affected_quantity <= 0) {
             $_SESSION['flash_error'] = 'Vui lòng điền đầy đủ các thông tin bắt buộc và số lượng lớn hơn 0.';
         } else {
             try {
-                // Tự sinh mã sự cố dạng chuỗi: SC011, SC012...
-                $stmtMax = $db->query("SELECT id FROM incidents WHERE id LIKE 'SC%' ORDER BY id DESC LIMIT 1");
+                // Tự sinh mã sự cố: SC011, SC012...
+                $stmtMax = $db->query("SELECT id FROM incidents WHERE id LIKE 'SC%' ORDER BY CAST(SUBSTRING(id, 3) AS UNSIGNED) DESC LIMIT 1");
                 $lastId = $stmtMax->fetchColumn();
                 $nextNum = 1;
                 if ($lastId && preg_match('/SC(\d+)/', $lastId, $matches)) {
@@ -56,25 +57,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ) VALUES (
                         ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?,
-                        NULL, 'Chờ duyệt', ?
+                        ?, 'Chờ duyệt', ?
                     )
                 ");
                 $stmtInsert->execute([
                     $newId, $reportDate, $productType, $batch_code, $batch_name, $unit,
                     $warehouseId, $incident_name, $affected_quantity, $description,
-                    $user['id']
+                    !empty($solution) ? $solution : null, $user['id']
                 ]);
 
-                // Bước 3: Gửi thông báo cho Quản lý kho
+                // Đếm số lượng sự cố mới chưa được xử lý (status = 'Chờ duyệt')
+                $stmtCountPending = $db->query("SELECT COUNT(*) FROM incidents WHERE status = 'Chờ duyệt'");
+                $pendingCount = (int)$stmtCountPending->fetchColumn();
+
+                // Bước 3: Gửi thông báo cho Bộ phận quản lý kho, hiển thị số lượng sự cố mới chưa được xử lý
                 addNotification(
                     'manager',
                     null,
                     $newId,
-                    "Sự cố mới cần duyệt [$newId]",
-                    "Nhân viên {$user['name']} vừa báo cáo sự cố '{$incident_name}' tại {$user['warehouse_name']}. Trạng thái: Chờ duyệt."
+                    "Sự cố mới [$newId] ({$pendingCount} sự cố chưa xử lý)",
+                    "Nhân viên quản lý kho {$user['name']} vừa báo cáo sự cố '{$incident_name}' tại {$user['warehouse_name']}. Hiện có {$pendingCount} sự cố mới chưa được xử lý (Trạng thái: Chờ duyệt)."
                 );
 
-                $_SESSION['flash_success'] = "Tạo báo cáo sự cố thành công! Mã sự cố: $newId (Trạng thái: Chờ duyệt).";
+                $_SESSION['flash_success'] = "Tạo báo cáo sự cố thành công! Mã sự cố: $newId (Trạng thái: Chờ duyệt). Đã gửi thông báo tới Bộ phận quản lý kho.";
             } catch (Exception $e) {
                 $_SESSION['flash_error'] = 'Lỗi hệ thống khi lưu báo cáo: ' . $e->getMessage();
             }
@@ -125,7 +130,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-// Lấy danh sách sự cố của kho nhân viên phụ trách
+// Lấy danh sách thông báo cho nhân viên
+$notifications = [];
+try {
+    $notifStmt = $db->prepare("
+        SELECT * FROM notifications 
+        WHERE recipient_role = ? OR recipient_id = ?
+        ORDER BY created_at DESC LIMIT 5
+    ");
+    $notifStmt->execute([$user['role'], $user['id']]);
+    $notifications = $notifStmt->fetchAll();
+} catch (Exception $e) {
+    $notifications = [];
+}
+
+// Lấy danh sách sự cố của kho nhân viên phụ trách: sắp xếp theo ngày báo cáo giảm dần (mới nhất trước)
 try {
     $stmtIncidents = $db->prepare("
         SELECT i.*, w.name AS warehouse_name, u.full_name AS reporter_name 
@@ -133,7 +152,7 @@ try {
         LEFT JOIN warehouses w ON i.warehouse_id = w.id
         LEFT JOIN users u ON i.reported_by = u.id
         WHERE i.warehouse_id = ?
-        ORDER BY i.created_at DESC
+        ORDER BY i.report_date DESC, i.created_at DESC, CAST(SUBSTRING(i.id, 3) AS UNSIGNED) DESC, i.id DESC
     ");
     $stmtIncidents->execute([$user['warehouse_id'] ?? 'KTP01']);
     $incidents = $stmtIncidents->fetchAll();
@@ -150,47 +169,37 @@ try {
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
   <link rel="stylesheet" href="/warehouse/assets/css/dashboard.css">
+  <style>
+    #reportTable th,
+    #reportTable td {
+      vertical-align: top;
+      padding: 10px 10px;
+    }
+    #reportTable .badge-status {
+      font-size: 11px;
+      padding: 2px 8px;
+      white-space: nowrap;
+      display: inline-block;
+    }
+    #reportTable .report-actions-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+    #reportTable .report-btn-compact {
+      width: 112px;
+      padding: 4px 8px;
+      font-size: 11px;
+      line-height: 1.25;
+      justify-content: center;
+    }
+  </style>
 </head>
 <body>
 
 <!-- ═══════════════ SIDEBAR ═══════════════ -->
-<aside id="sidebar">
-  <div class="sidebar-brand">
-    <img src="/warehouse/assets/images/logo-icon.svg" alt="Logo" class="w-8 h-8 flex-shrink-0" />
-    <div class="min-w-0">
-      <div class="sidebar-title">Quản Lý Kho</div>
-      <div class="sidebar-subtitle">Hệ thống chuỗi kho</div>
-    </div>
-  </div>
-
-  <nav class="sidebar-nav">
-    <div class="nav-section">Tổng quan</div>
-    <a href="/warehouse/pages/dashboard.php" class="nav-item">
-      <i class="fa-solid fa-house"></i>
-      <span>Trang chủ</span>
-    </a>
-
-    <div class="nav-section">Nghiệp vụ xuất kho</div>
-    <a href="/warehouse/pages/export/index.php" class="nav-item">
-      <i class="fa-solid fa-file-invoice"></i>
-      <span>Lập phiếu xuất kho</span>
-    </a>
-
-    <!-- Nhân viên kho chỉ có menu Báo cáo sự cố -->
-    <div class="nav-section">Sự cố kho</div>
-    <a href="/warehouse/pages/incidents/report.php" class="nav-item active">
-      <i class="fa-solid fa-triangle-exclamation"></i>
-      <span>Báo cáo sự cố</span>
-    </a>
-  </nav>
-
-  <div class="sidebar-footer">
-    <a href="/warehouse/auth/logout.php" class="nav-item sidebar-logout-btn">
-      <i class="fa-solid fa-arrow-right-from-bracket"></i>
-      <span>Đăng xuất</span>
-    </a>
-  </div>
-</aside>
+<?php $activePage = 'incident-report'; require __DIR__ . '/../../includes/sidebar.php'; ?>
 
 <div id="overlay" onclick="closeSidebar()"></div>
 
@@ -198,61 +207,17 @@ try {
 <div id="main-wrap">
 
   <!-- Topbar -->
-  <header id="topbar">
-    <button onclick="toggleSidebar()" class="lg:hidden p-1.5 rounded hover:bg-gray-100 text-gray-700 mr-1">
-      <i class="fa-solid fa-bars text-base"></i>
-    </button>
-
-    <div class="flex items-center gap-1.5 text-sm flex-1 min-w-0">
-      <a href="/warehouse/pages/dashboard.php" class="text-gray-400 hover:text-red-700">
-        <i class="fa-solid fa-house text-xs"></i>
-      </a>
-      <span class="text-gray-400">/</span>
-      <span class="breadcrumb-label">Báo cáo sự cố</span>
-    </div>
-
-    <div class="flex items-center gap-3">
-      <div class="hidden sm:flex badge-branch">
-        <i class="fa-solid fa-location-dot text-xs" style="color: #B91C1C;"></i>
-        <span><?= htmlspecialchars($user['warehouse_name']) ?></span>
-      </div>
-
-      <!-- User Dropdown -->
-      <div class="relative" id="userDropWrap">
-        <button id="userDropBtn" onclick="toggleDrop()" class="flex items-center gap-2 pl-1 pr-3 py-1 rounded border border-transparent hover:border-gray-300">
-          <div class="kv-avatar w-7 h-7 text-xs flex-shrink-0"><?= $initials ?></div>
-          <div class="hidden sm:block text-left leading-tight">
-            <p class="text-xs font-bold text-gray-800 whitespace-nowrap"><?= htmlspecialchars($user['name']) ?></p>
-          </div>
-          <i class="fa-solid fa-chevron-down text-gray-500 hidden sm:block text-[10px]"></i>
-        </button>
-
-        <div id="userDrop">
-          <div class="user-drop-header">
-            <div class="flex items-center gap-2.5">
-              <div class="kv-avatar w-9 h-9 text-sm flex-shrink-0"><?= $initials ?></div>
-              <div class="min-w-0">
-                <p class="text-sm font-bold text-gray-900 truncate"><?= htmlspecialchars($user['name']) ?></p>
-                <p class="text-xs text-gray-500 truncate"><?= htmlspecialchars($user['username']) ?></p>
-                <span class="<?= getRoleBadgeClass($user['role']) ?> inline-block mt-1">
-                  <?= getRoleLabel($user['role']) ?>
-                </span>
-              </div>
-            </div>
-          </div>
-          <div class="user-drop-body">
-            <a href="/warehouse/auth/logout.php" class="user-drop-logout">
-              <i class="fa-solid fa-arrow-right-from-bracket text-xs w-4 text-center"></i>
-              <span>Đăng xuất</span>
-            </a>
-          </div>
-        </div>
-      </div>
-    </div>
-  </header>
+  <?php renderTopbar([['label' => 'Báo cáo sự cố']]); ?>
 
   <!-- Main Content -->
   <main class="dashboard-main dashboard-main-wide">
+
+    <div class="mb-3">
+      <button type="button" class="btn-secondary btn-sm" onclick="window.history.length > 1 ? window.history.back() : (window.location.href='/warehouse/pages/dashboard.php')">
+        <i class="fa-solid fa-arrow-left text-xs"></i>
+        Quay lại
+      </button>
+    </div>
 
     <!-- Thông báo Flash nếu có -->
     <?php if ($flash_success): ?>
@@ -269,40 +234,85 @@ try {
       </div>
     <?php endif; ?>
 
-    <!-- Khung Action: Tiêu đề & Nút Báo cáo sự cố (Đỏ đậm #B91C1C) -->
-    <section class="action-box">
-      <div>
-        <h3 class="action-title">
-          <i class="fa-solid fa-triangle-exclamation" style="color: #B91C1C;"></i>
-          Báo Cáo Sự Cố Kho Hàng
-        </h3>
-        <p class="action-desc">
-          Nhân viên phát hiện sự cố hàng hóa tại <?= htmlspecialchars($user['warehouse_name']) ?> có thể tạo báo cáo gửi tới Quản lý kho.
-        </p>
-      </div>
+    <?php
+      $countByStatus = [
+          'Chờ duyệt' => 0,
+          'Đang thực hiện' => 0,
+          'Chờ xác nhận' => 0,
+          'Hoàn thành' => 0,
+      ];
+      foreach ($incidents as $row) {
+          if (isset($countByStatus[$row['status']])) {
+              $countByStatus[$row['status']]++;
+          }
+      }
+    ?>
 
-      <div>
-        <button type="button" onclick="openCreateModal()" class="btn-primary">
-          <i class="fa-solid fa-plus text-sm"></i>
-          Báo cáo sự cố
+    <!-- Bảng tổng hợp theo phong cách AMIS Kho hàng -->
+    <section class="amis-panel">
+      <!-- Tabs trạng thái -->
+      <div class="amis-tabs" role="tablist">
+        <button type="button" class="amis-tab active" data-tab="all" onclick="switchReportTab('all', this)">
+          <span>Báo cáo sự cố</span>
+          <span class="amis-tab-count"><?= count($incidents) ?></span>
+        </button>
+        <button type="button" class="amis-tab" data-tab="Chờ duyệt" onclick="switchReportTab('Chờ duyệt', this)">
+          <span>Chờ duyệt</span>
+          <span class="amis-tab-count"><?= $countByStatus['Chờ duyệt'] ?></span>
+        </button>
+        <button type="button" class="amis-tab" data-tab="Đang thực hiện" onclick="switchReportTab('Đang thực hiện', this)">
+          <span>Đang thực hiện</span>
+          <span class="amis-tab-count"><?= $countByStatus['Đang thực hiện'] ?></span>
+        </button>
+        <button type="button" class="amis-tab" data-tab="Chờ xác nhận" onclick="switchReportTab('Chờ xác nhận', this)">
+          <span>Chờ xác nhận</span>
+          <span class="amis-tab-count"><?= $countByStatus['Chờ xác nhận'] ?></span>
+        </button>
+        <button type="button" class="amis-tab" data-tab="Hoàn thành" onclick="switchReportTab('Hoàn thành', this)">
+          <span>Hoàn thành</span>
+          <span class="amis-tab-count"><?= $countByStatus['Hoàn thành'] ?></span>
         </button>
       </div>
-    </section>
 
-    <!-- Bảng danh sách các báo cáo sự cố trước đây -->
-    <section class="table-card">
-      <div class="table-card-header">
-        <div class="table-card-title">
-          <i class="fa-solid fa-list-check" style="color: #B91C1C;"></i>
-          Danh Sách Báo Cáo Sự Cố Trước Đây (<?= count($incidents) ?> sự cố)
+      <!-- Thanh công cụ tìm kiếm, lọc & nút tạo mới -->
+      <div class="amis-toolbar">
+        <div class="amis-toolbar-left">
+          <div class="amis-search-box">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="text" id="reportSearchInput" class="amis-search-input" placeholder="Tìm kiếm mã, lô hàng..." oninput="filterReportTable()">
+          </div>
+
+          <select id="reportTypeFilter" class="amis-filter-select" onchange="filterReportTable()">
+            <option value="all">Loại sự cố: Tất cả</option>
+            <option value="Rò rỉ nước">Loại sự cố: Rò rỉ nước</option>
+            <option value="Móp méo">Loại sự cố: Móp méo</option>
+            <option value="Gần hết hạn">Loại sự cố: Gần hết hạn</option>
+            <option value="Hết hạn">Loại sự cố: Hết hạn</option>
+          </select>
+
+          <button type="button" id="btnSortId" class="amis-filter-select inline-flex items-center gap-1.5" onclick="toggleIncidentSort('id')" title="Sắp xếp theo mã sự cố">
+            <span>Mã sự cố</span>
+            <i class="fa-solid fa-sort text-slate-400 text-[11px]"></i>
+          </button>
+          <button type="button" id="btnSortDate" class="amis-filter-select inline-flex items-center gap-1.5" style="border-color:#1565C0;color:#1565C0;font-weight:600;" onclick="toggleIncidentSort('date')" title="Sắp xếp theo ngày báo cáo">
+            <span>Ngày báo cáo</span>
+            <i class="fa-solid fa-arrow-down-wide-short text-[11px]"></i>
+          </button>
         </div>
-        <div class="text-xs text-gray-500">
-          Kho: <strong class="text-gray-800"><?= htmlspecialchars($user['warehouse_name']) ?></strong>
+
+        <div class="amis-toolbar-right">
+          <button type="button" onclick="openCreateModal()" class="btn-primary btn-sm" style="padding: 7px 14px; font-size: 13px;">
+            <i class="fa-solid fa-plus text-xs"></i>
+            Báo cáo sự cố
+          </button>
+          <button type="button" onclick="window.location.reload()" class="amis-icon-btn" title="Làm mới dữ liệu">
+            <i class="fa-solid fa-rotate-right text-xs"></i>
+          </button>
         </div>
       </div>
 
       <div class="overflow-x-auto">
-        <table class="custom-table">
+        <table class="custom-table" id="reportTable">
           <thead>
             <tr>
               <th>Mã sự cố</th>
@@ -311,7 +321,7 @@ try {
               <th>Mã lô hàng – Tên lô hàng</th>
               <th>Kho xảy ra sự cố</th>
               <th>Tên sự cố</th>
-              <th>Số lượng ảnh hưởng</th>
+              <th>Số lượng</th>
               <th>Hướng xử lý</th>
               <th>Trạng thái</th>
               <th class="text-center">Thao tác</th>
@@ -320,85 +330,99 @@ try {
           <tbody>
             <?php if (empty($incidents)): ?>
               <tr>
-                <td colspan="10" class="text-center py-6 text-gray-500">
+                <td colspan="10" class="text-center py-8 text-slate-500">
                   Chưa có sự cố nào được ghi nhận tại kho này.
                 </td>
               </tr>
             <?php else: ?>
               <?php foreach ($incidents as $inc): ?>
-                <tr>
-                  <!-- Mã sự cố (String) -->
-                  <td class="font-bold text-gray-900"><?= htmlspecialchars($inc['id']) ?></td>
+                <?php
+                  $idNum = (int)preg_replace('/\D/', '', $inc['id']);
+                  $timePart = !empty($inc['created_at']) ? date('H:i:s', strtotime($inc['created_at'])) : '00:00:00';
+                  $reportTs = (int)strtotime(($inc['report_date'] ?? '1970-01-01') . ' ' . $timePart);
+                ?>
+                <tr data-status="<?= htmlspecialchars($inc['status']) ?>" data-type="<?= htmlspecialchars($inc['incident_name']) ?>" data-id-num="<?= $idNum ?>" data-report-ts="<?= $reportTs ?>">
+                  <!-- Mã sự cố (Link xanh chủ đạo #1565C0 mở chi tiết) -->
+                  <td class="whitespace-nowrap">
+                    <button type="button"
+                            onclick='openDetailModal(<?= json_encode($inc, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>)'
+                            class="font-semibold text-[#1565C0] hover:underline">
+                      <?= htmlspecialchars($inc['id']) ?>
+                    </button>
+                  </td>
 
-                  <!-- Ngày báo cáo -->
-                  <td class="text-gray-700 whitespace-nowrap">
-                    <?= date('d/m/Y', strtotime($inc['report_date'])) ?>
+                  <!-- Ngày báo cáo (giờ Việt Nam) -->
+                  <td class="whitespace-nowrap">
+                    <div class="text-[#DC2626] font-semibold"><?= date('d/m/Y', strtotime($inc['report_date'])) ?></div>
+                    <?php if (!empty($inc['created_at'])): ?>
+                      <div class="text-[11px] text-slate-400"><?= date('H:i', strtotime($inc['created_at'])) ?></div>
+                    <?php endif; ?>
                   </td>
 
                   <!-- Loại hàng -->
-                  <td>
-                    <span class="inline-block px-2 py-0.5 rounded text-xs font-bold <?= $inc['product_type'] === 'Thành phẩm' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-orange-50 text-orange-700 border border-orange-200' ?>">
+                  <td class="whitespace-nowrap">
+                    <span class="inline-block px-2 py-0.5 rounded text-[11px] font-medium <?= $inc['product_type'] === 'Thành phẩm' ? 'bg-blue-50 text-[#1565C0]' : 'bg-amber-50 text-[#B45309]' ?>">
                       <?= htmlspecialchars($inc['product_type']) ?>
                     </span>
                   </td>
 
                   <!-- Mã lô hàng – Tên lô hàng -->
-                  <td>
-                    <div class="font-bold text-gray-900"><?= htmlspecialchars($inc['batch_code']) ?></div>
-                    <div class="text-xs text-gray-500"><?= htmlspecialchars($inc['batch_name']) ?></div>
+                  <td class="min-w-[170px]">
+                    <div class="font-semibold text-[#1E293B] whitespace-nowrap"><?= htmlspecialchars($inc['batch_code']) ?></div>
+                    <div class="text-xs text-slate-500"><?= htmlspecialchars($inc['batch_name']) ?></div>
                   </td>
 
                   <!-- Kho xảy ra sự cố -->
-                  <td class="text-gray-800 font-medium"><?= htmlspecialchars($inc['warehouse_name']) ?></td>
+                  <td class="text-slate-700 whitespace-nowrap"><?= htmlspecialchars($inc['warehouse_name']) ?></td>
 
-                  <!-- Tên sự cố: Rò rỉ nước, Gần hết hạn, Móp méo -->
-                  <td>
-                    <span class="font-bold text-gray-800"><?= htmlspecialchars($inc['incident_name']) ?></span>
+                  <!-- Tên sự cố: Rò rỉ nước, Gần hết hạn, Móp méo, Hết hạn -->
+                  <td class="whitespace-nowrap">
+                    <span class="font-medium text-[#1E293B]"><?= htmlspecialchars($inc['incident_name']) ?></span>
                   </td>
 
-                  <!-- Số lượng ảnh hưởng: Int + Đơn vị tính -->
-                  <td class="font-bold text-red-700 whitespace-nowrap">
+                  <!-- Số lượng ảnh hưởng -->
+                  <td class="font-semibold text-[#DC2626] whitespace-nowrap">
                     <?= number_format($inc['affected_quantity']) ?> <?= htmlspecialchars($inc['unit']) ?>
                   </td>
 
-                  <!-- Hướng xử lý: combox theo tên sự cố -->
-                  <td>
+                  <!-- Hướng xử lý -->
+                  <td class="min-w-[170px] max-w-[240px]">
                     <?php if (!empty($inc['solution'])): ?>
-                      <div class="font-bold text-gray-900 text-xs flex items-center gap-1">
-                        <i class="fa-solid fa-arrow-turn-down text-gray-400 text-[10px]"></i>
+                      <div class="font-medium text-[#1E293B] text-xs">
                         <?= htmlspecialchars($inc['solution']) ?>
                       </div>
                       <?php if (!empty($inc['solution_note'])): ?>
-                        <div class="text-[11px] text-gray-500 italic mt-0.5"><?= htmlspecialchars($inc['solution_note']) ?></div>
+                        <div class="text-[11px] text-slate-500 italic mt-0.5"><?= htmlspecialchars($inc['solution_note']) ?></div>
                       <?php endif; ?>
                     <?php else: ?>
-                      <span class="text-gray-400 italic text-xs">Chưa có hướng xử lý</span>
+                      <span class="text-slate-400 italic text-xs">Chưa có hướng xử lý</span>
                     <?php endif; ?>
                   </td>
 
                   <!-- Trạng thái -->
-                  <td>
+                  <td class="whitespace-nowrap">
                     <?= renderStatusBadge($inc['status']) ?>
                   </td>
 
-                  <!-- Thao tác: Báo hoàn thành (khi Đang thực hiện), Xem chi tiết -->
+                  <!-- Thao tác -->
                   <td class="text-center whitespace-nowrap">
-                    <?php if ($inc['status'] === 'Đang thực hiện'): ?>
-                      <!-- Bước 5: Nhân viên bấm nút "Báo hoàn thành" -->
-                      <button type="button" 
-                              onclick='openCompleteModal(<?= json_encode($inc, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>)'
-                              class="btn-primary btn-sm inline-flex items-center gap-1 mr-1">
-                        <i class="fa-solid fa-check text-xs"></i>
-                        Báo hoàn thành
-                      </button>
-                    <?php endif; ?>
+                    <div class="report-actions-col">
+                      <?php if ($inc['status'] === 'Đang thực hiện'): ?>
+                        <button type="button"
+                                onclick='openCompleteModal(<?= json_encode($inc, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>)'
+                                class="btn-primary report-btn-compact inline-flex items-center gap-1">
+                          <i class="fa-solid fa-check text-[10px]"></i>
+                          Báo hoàn thành
+                        </button>
+                      <?php endif; ?>
 
-                    <button type="button" 
-                            onclick='openDetailModal(<?= json_encode($inc, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>)'
-                            class="btn-secondary btn-sm inline-flex items-center gap-1">
-                      <i class="fa-regular fa-eye text-xs"></i>
-                      Chi tiết
-                    </button>
+                      <button type="button"
+                              onclick='openDetailModal(<?= json_encode($inc, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>)'
+                              class="btn-secondary report-btn-compact inline-flex items-center gap-1">
+                        <i class="fa-regular fa-eye text-[10px]"></i>
+                        Chi tiết
+                      </button>
+                    </div>
                   </td>
                 </tr>
               <?php endforeach; ?>
@@ -406,15 +430,15 @@ try {
           </tbody>
         </table>
       </div>
+
+      <!-- Chân bảng thống kê giống AMIS -->
+      <div class="amis-table-footer">
+        <div>Tổng số: <strong id="reportVisibleCount" class="text-[#1E293B]"><?= count($incidents) ?></strong> sự cố</div>
+        <div>Kho phụ trách: <strong class="text-[#1565C0]"><?= htmlspecialchars($user['warehouse_name']) ?></strong></div>
+      </div>
     </section>
 
   </main>
-
-  <!-- Footer -->
-  <footer class="dashboard-footer">
-    © 2026 Hệ Thống Quản Lý Chuỗi Kho &nbsp;·&nbsp;
-    <a href="#">Hỗ trợ kỹ thuật</a>
-  </footer>
 </div>
 
 <!-- ═══════════════ MODAL TẠO BÁO CÁO SỰ CỐ (BƯỚC 1) ═══════════════ -->
@@ -423,7 +447,7 @@ try {
     <div class="modal-box-header">
       <div class="modal-box-title">
         <i class="fa-solid fa-triangle-exclamation" style="color: #B91C1C;"></i>
-        Tạo Báo Cáo Sự Cố Mới
+        Tạo báo cáo sự cố mới
       </div>
       <button type="button" class="close-btn" onclick="closeCreateModal()">
         <i class="fa-solid fa-xmark"></i>
@@ -450,7 +474,7 @@ try {
           <!-- Mã lô hàng -->
           <div class="form-group">
             <label class="form-label">Mã lô hàng <span class="required">*</span></label>
-            <input type="text" name="batch_code" class="form-control" placeholder="Ví dụ: LH-TP-011" required>
+            <input type="text" name="batch_code" class="form-control" placeholder="Ví dụ: Lo-TP-01, LO-NL-01" required>
           </div>
 
           <!-- Tên lô hàng -->
@@ -467,14 +491,15 @@ try {
             <input type="text" name="unit" class="form-control" placeholder="Thùng, Hộp, Chai..." required>
           </div>
 
-          <!-- Tên sự cố: List (Rò rỉ nước, gần hết hạn, móp méo) -->
+          <!-- Tên sự cố: Rò rỉ nước, Móp méo, Gần hết hạn, Hết hạn -->
           <div class="form-group">
             <label class="form-label">Tên sự cố <span class="required">*</span></label>
-            <select name="incident_name" class="form-control" required>
+            <select name="incident_name" id="incident_name_select" class="form-control font-medium" required>
               <option value="">-- Chọn sự cố --</option>
               <option value="Rò rỉ nước">Rò rỉ nước</option>
-              <option value="Gần hết hạn">Gần hết hạn</option>
               <option value="Móp méo">Móp méo</option>
+              <option value="Gần hết hạn">Gần hết hạn</option>
+              <option value="Hết hạn">Hết hạn</option>
             </select>
           </div>
 
@@ -489,11 +514,6 @@ try {
         <div class="form-group">
           <label class="form-label">Mô tả sự cố chi tiết</label>
           <textarea name="description" rows="3" class="form-control" placeholder="Mô tả hiện trạng sự cố tại kho (vị trí pallet, mức độ hư hại...)"></textarea>
-        </div>
-
-        <div class="p-3 bg-red-50 border border-red-200 rounded text-xs text-red-700">
-          <i class="fa-solid fa-circle-info mr-1"></i>
-          Sau khi gửi, sự cố sẽ ở trạng thái <strong>"Chờ duyệt"</strong>. Quản lý kho sẽ tiếp nhận và chỉ định hướng xử lý cho bạn.
         </div>
       </div>
 
@@ -514,7 +534,7 @@ try {
     <div class="modal-box-header">
       <div class="modal-box-title">
         <i class="fa-solid fa-circle-check" style="color: #16A34A;"></i>
-        Báo Cáo Hoàn Thành Xử Lý Thực Tế
+        Báo cáo hoàn thành xử lý thực tế
       </div>
       <button type="button" class="close-btn" onclick="closeCompleteModal()">
         <i class="fa-solid fa-xmark"></i>
@@ -532,13 +552,13 @@ try {
         </div>
 
         <div class="form-group">
-          <label class="form-label">Kết quả xử lý ngoài thực tế <span class="required">*</span></label>
-          <textarea name="completion_note" rows="4" class="form-control" placeholder="Nhập kết quả đã xử lý (Ví dụ: Đã di chuyển 18 chai nứt vỡ sang Kho Thành Phẩm Lỗi KTPL01 theo đúng hướng dẫn...)" required></textarea>
+          <label class="form-label">Kết quả đã xử lý <span class="required">*</span></label>
+          <textarea name="completion_note" rows="4" class="form-control" required></textarea>
         </div>
 
         <div class="p-3 bg-amber-50 border border-amber-200 rounded text-xs text-amber-800">
           <i class="fa-solid fa-circle-info mr-1"></i>
-          Sau khi báo hoàn thành, sự cố sẽ chuyển sang trạng thái <strong>"Chờ xác nhận"</strong> và gửi tới Quản lý kho để nghiệm thu kết quả.
+          Sau khi báo hoàn thành, sự cố sẽ chuyển sang trạng thái <strong>"Chờ xác nhận"</strong> và gửi tới Bộ phận quản lý kho để nghiệm thu kết quả.
         </div>
       </div>
 
@@ -559,7 +579,7 @@ try {
     <div class="modal-box-header">
       <div class="modal-box-title">
         <i class="fa-solid fa-circle-info" style="color: #B91C1C;"></i>
-        Chi Tiết Sự Cố: <span id="detail_id" class="ml-1 text-gray-800"></span>
+        Chi tiết sự cố: <span id="detail_id" class="ml-1 text-gray-800"></span>
       </div>
       <button type="button" class="close-btn" onclick="closeDetailModal()">
         <i class="fa-solid fa-xmark"></i>
@@ -594,7 +614,7 @@ try {
       </div>
 
       <div class="p-3 bg-blue-50 border border-blue-200 rounded space-y-1">
-        <div class="font-bold text-blue-900">Hướng xử lý từ Quản lý kho:</div>
+        <div class="font-bold text-blue-900">Hướng xử lý:</div>
         <div id="detail_solution" class="font-bold text-blue-800"></div>
         <div id="detail_solution_note" class="text-blue-700 italic"></div>
       </div>
@@ -617,7 +637,7 @@ try {
 </div>
 
 <script>
-  // Dropdown & sidebar toggle
+  // Dropdown người dùng & sidebar toggle
   const drop = document.getElementById('userDrop');
   function toggleDrop() {
     drop.style.display = drop.style.display === 'none' || drop.style.display === '' ? 'block' : 'none';
@@ -627,6 +647,21 @@ try {
       drop.style.display = 'none';
     }
   });
+
+  // Thông báo Dropdown
+  const notifDrop = document.getElementById('notifDrop');
+  function toggleNotifDrop() {
+    if (notifDrop) {
+      notifDrop.classList.toggle('hidden');
+    }
+  }
+  document.addEventListener('click', (e) => {
+    const notifWrap = document.getElementById('notifWrap');
+    if (notifWrap && !notifWrap.contains(e.target)) {
+      if (notifDrop) notifDrop.classList.add('hidden');
+    }
+  });
+
   function toggleSidebar() {
     const sb = document.getElementById('sidebar');
     const ov = document.getElementById('overlay');
@@ -657,16 +692,25 @@ try {
     document.getElementById('modalComplete').classList.remove('active');
   }
 
+  function formatDateVN(dateStr) {
+    if (!dateStr) return '';
+    const parts = dateStr.split('-');
+    if (parts.length === 3) {
+      return parts[2] + '/' + parts[1] + '/' + parts[0];
+    }
+    return dateStr;
+  }
+
   // Modal Chi tiết
   function openDetailModal(inc) {
     document.getElementById('detail_id').textContent = inc.id;
-    document.getElementById('detail_date').textContent = inc.report_date;
+    document.getElementById('detail_date').textContent = formatDateVN(inc.report_date);
     document.getElementById('detail_status').innerHTML = '<span class="font-bold">' + inc.status + '</span>';
     document.getElementById('detail_warehouse').textContent = inc.warehouse_name;
     document.getElementById('detail_product_type').textContent = inc.product_type;
     document.getElementById('detail_batch').textContent = inc.batch_code + ' - ' + inc.batch_name;
     document.getElementById('detail_incident').textContent = inc.incident_name;
-    document.getElementById('detail_qty').textContent = inc.affected_quantity + ' ' + inc.unit;
+    document.getElementById('detail_qty').textContent = Number(inc.affected_quantity).toLocaleString('vi-VN') + ' ' + inc.unit;
     document.getElementById('detail_desc').textContent = inc.description || 'Không có mô tả chi tiết';
 
     document.getElementById('detail_solution').textContent = inc.solution ? inc.solution : 'Chưa có hướng xử lý';
@@ -692,6 +736,102 @@ try {
   }
   function closeDetailModal() {
     document.getElementById('modalDetail').classList.remove('active');
+  }
+
+  let currentReportTab = 'all';
+  let currentIncidentSort = { field: 'date', dir: 'desc' };
+
+  function updateSortButtonsUI() {
+    const btnId = document.getElementById('btnSortId');
+    const btnDate = document.getElementById('btnSortDate');
+    if (!btnId || !btnDate) return;
+
+    const resetBtn = (btn) => {
+      btn.style.borderColor = '';
+      btn.style.color = '';
+      btn.style.fontWeight = '';
+      const icon = btn.querySelector('i');
+      if (icon) icon.className = 'fa-solid fa-sort text-slate-400 text-[11px]';
+    };
+    resetBtn(btnId);
+    resetBtn(btnDate);
+
+    const activeBtn = currentIncidentSort.field === 'id' ? btnId : btnDate;
+    activeBtn.style.borderColor = '#1565C0';
+    activeBtn.style.color = '#1565C0';
+    activeBtn.style.fontWeight = '600';
+    const activeIcon = activeBtn.querySelector('i');
+    if (activeIcon) {
+      activeIcon.className = currentIncidentSort.dir === 'asc'
+        ? 'fa-solid fa-arrow-up-short-wide text-[11px]'
+        : 'fa-solid fa-arrow-down-wide-short text-[11px]';
+    }
+  }
+
+  function toggleIncidentSort(field) {
+    if (currentIncidentSort.field === field) {
+      currentIncidentSort.dir = currentIncidentSort.dir === 'asc' ? 'desc' : 'asc';
+    } else {
+      currentIncidentSort.field = field;
+      currentIncidentSort.dir = field === 'id' ? 'asc' : 'desc';
+    }
+    updateSortButtonsUI();
+
+    const tbody = document.querySelector('#reportTable tbody');
+    if (!tbody) return;
+    const rows = Array.from(tbody.querySelectorAll('tr[data-id-num]'));
+    if (rows.length === 0) return;
+
+    rows.sort((a, b) => {
+      const idA = Number(a.dataset.idNum || 0);
+      const idB = Number(b.dataset.idNum || 0);
+      let cmp = 0;
+      if (currentIncidentSort.field === 'id') {
+        cmp = idA - idB;
+      } else {
+        const tsA = Number(a.dataset.reportTs || 0);
+        const tsB = Number(b.dataset.reportTs || 0);
+        cmp = tsA !== tsB ? (tsA - tsB) : (idA - idB);
+      }
+      return currentIncidentSort.dir === 'asc' ? cmp : -cmp;
+    });
+
+    rows.forEach((r) => tbody.appendChild(r));
+  }
+  function switchReportTab(status, btnEl) {
+    currentReportTab = status;
+    document.querySelectorAll('.amis-tab').forEach(function (t) {
+      t.classList.remove('active');
+    });
+    if (btnEl) btnEl.classList.add('active');
+    filterReportTable();
+  }
+
+  function filterReportTable() {
+    const q = (document.getElementById('reportSearchInput')?.value || '').trim().toLowerCase();
+    const typeVal = document.getElementById('reportTypeFilter')?.value || 'all';
+    const rows = document.querySelectorAll('#reportTable tbody tr[data-status]');
+    let visible = 0;
+
+    rows.forEach(function (tr) {
+      const rowStatus = tr.getAttribute('data-status') || '';
+      const rowType = tr.getAttribute('data-type') || '';
+      const rowText = (tr.textContent || '').toLowerCase();
+
+      const matchTab = (currentReportTab === 'all' || rowStatus === currentReportTab);
+      const matchType = (typeVal === 'all' || rowType === typeVal);
+      const matchQuery = (!q || rowText.includes(q));
+
+      if (matchTab && matchType && matchQuery) {
+        tr.style.display = '';
+        visible++;
+      } else {
+        tr.style.display = 'none';
+      }
+    });
+
+    const countEl = document.getElementById('reportVisibleCount');
+    if (countEl) countEl.textContent = visible;
   }
 </script>
 </body>

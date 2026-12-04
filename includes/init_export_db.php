@@ -2,6 +2,7 @@
 // Tự động kiểm tra và tạo bảng cho phân hệ Lập phiếu xuất kho nếu chưa có trong DB
 require_once __DIR__ . '/../config/database.php';
 
+// Dùng biến static để bỏ qua lần kiểm tra lặp lại trong cùng một yêu cầu.
 function checkAndInitExportTables() {
     static $checked = false;
     if ($checked) return;
@@ -11,7 +12,7 @@ function checkAndInitExportTables() {
         $db = getDB();
         $stmt = $db->query("SHOW TABLES LIKE 'PHIEUYEUCAUKHO'");
         if ($stmt->rowCount() == 0) {
-            // Đọc và chạy các lệnh tạo bảng liên quan từ setup.sql
+            // Khai báo các câu SQL tạo bảng ngay trong file PHP, rồi chạy chúng nếu chưa có bảng.
             $sqlStatements = "
             CREATE TABLE IF NOT EXISTS KHO (
                 MaKho VARCHAR(20) PRIMARY KEY,

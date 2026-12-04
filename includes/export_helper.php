@@ -2,6 +2,7 @@
 /**
  * Helper functions cho phân hệ Lập phiếu xuất kho
  */
+// Nạp kết nối MySQL và các hàm khởi tạo bảng cho chức năng xuất kho.
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/init_export_db.php';
 
@@ -68,6 +69,7 @@ function getSuggestedBatchesFEFO($maKho, $maHangHoa, $soLuongYeuCau) {
 /**
  * Tự phát sinh mã phiếu xuất kho dạng chuỗi: PXK001, PXK002...
  */
+// Sinh mã phiếu xuất kho để dùng khi lập phiếu.
 function generateMaPhieuXuatKho() {
     $db = getDB();
     $stmt = $db->query("SELECT MaPhieu FROM PHIEUXUATKHO WHERE MaPhieu LIKE 'PXK%' ORDER BY MaPhieu DESC LIMIT 1");

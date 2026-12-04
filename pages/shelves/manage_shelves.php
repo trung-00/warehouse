@@ -1,4 +1,5 @@
 <?php
+// Trang để quản lý kho tìm kiếm, thêm, cập nhật và xóa kệ.
 require_once __DIR__ . '/../../includes/auth.php';
 requireLogin();
 
@@ -23,6 +24,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
 
     // 1. THÊM KỆ
+    // Đọc dữ liệu biểu mẫu để tạo kệ trong kho đã chọn.
     if ($action === 'create_shelf') {
         $maKe           = trim($_POST['maKe'] ?? '');
         $tenKe          = trim($_POST['tenKe'] ?? '');
@@ -69,11 +71,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
         }
-        header('Location: /warehouse/pages/shelves/index.php');
+        header('Location: /warehouse/pages/shelves/manage_shelves.php');
         exit;
     }
 
     // 2. CẬP NHẬT KỆ
+    // Tìm kệ hiện có và lưu những trường vừa sửa.
     if ($action === 'update_shelf') {
         $maKe           = trim($_POST['maKe'] ?? '');
         $tenKe          = trim($_POST['tenKe'] ?? '');
@@ -116,11 +119,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['flash_error'] = 'Lỗi hệ thống khi cập nhật: ' . $e->getMessage();
             }
         }
-        header('Location: /warehouse/pages/shelves/index.php');
+        header('Location: /warehouse/pages/shelves/manage_shelves.php');
         exit;
     }
 
     // 3. XÓA KỆ / CHUYỂN NGỪNG SỬ DỤNG
+    // Thực hiện yêu cầu xóa kệ sau khi kiểm tra thông tin của kệ.
     if ($action === 'delete_shelf') {
         $maKe = trim($_POST['maKe'] ?? '');
 
@@ -143,7 +147,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['flash_error'] = 'Lỗi hệ thống: ' . $e->getMessage();
             }
         }
-        header('Location: /warehouse/pages/shelves/index.php');
+        header('Location: /warehouse/pages/shelves/manage_shelves.php');
         exit;
     }
 }
@@ -193,6 +197,7 @@ if (!empty($whereClauses)) {
 }
 $sql .= " ORDER BY k.maKe ASC";
 
+// Thực thi câu truy vấn với giá trị của các bộ lọc đã chọn.
 $stmtShelves = $db->prepare($sql);
 $stmtShelves->execute($params);
 $shelvesList = $stmtShelves->fetchAll();
@@ -217,43 +222,7 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
 <body>
 
 <!-- ═══════════════ SIDEBAR ═══════════════ -->
-<aside id="sidebar">
-  <div class="sidebar-brand">
-    <img src="/warehouse/assets/images/logo-icon.svg" alt="Logo" class="w-8 h-8 flex-shrink-0" />
-    <div class="min-w-0">
-      <div class="sidebar-title">Quản Lý Kho</div>
-      <div class="sidebar-subtitle">Hệ thống chuỗi kho</div>
-    </div>
-  </div>
-
-  <nav class="sidebar-nav">
-    <div class="nav-section">Tổng quan</div>
-    <a href="/warehouse/pages/dashboard.php" class="nav-item">
-      <i class="fa-solid fa-house"></i>
-      <span>Trang chủ</span>
-    </a>
-
-    <!-- Quản lý kho có menu Quản lý kệ & Xử lý sự cố -->
-    <div class="nav-section">Quản lý kho bãi</div>
-    <a href="/warehouse/pages/shelves/index.php" class="nav-item active">
-      <i class="fa-solid fa-cubes-stacked"></i>
-      <span>Quản lý kệ kho</span>
-    </a>
-
-    <div class="nav-section">Sự cố kho</div>
-    <a href="/warehouse/pages/incidents/handle.php" class="nav-item">
-      <i class="fa-solid fa-screwdriver-wrench"></i>
-      <span>Xử lý sự cố</span>
-    </a>
-  </nav>
-
-  <div class="sidebar-footer">
-    <a href="/warehouse/auth/logout.php" class="nav-item sidebar-logout-btn">
-      <i class="fa-solid fa-arrow-right-from-bracket"></i>
-      <span>Đăng xuất</span>
-    </a>
-  </div>
-</aside>
+<?php $activePage = 'shelves'; require __DIR__ . '/../../includes/sidebar.php'; ?>
 
 <div id="overlay" onclick="closeSidebar()"></div>
 
@@ -337,13 +306,14 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
       <div>
         <h3 class="action-title">
           <i class="fa-solid fa-cubes-stacked" style="color: #B91C1C;"></i>
-          Quản Lý Danh Sách Kệ Lưu Trữ Hàng Hóa
+          Quản lý danh sách kệ lưu trữ hàng hóa
         </h3>
-        <p class="action-desc">
-          Theo dõi sức chứa, vị trí, khu vực và trạng thái hoạt động của từng kệ trong chuỗi kho.
-        </p>
       </div>
-      <div>
+      <div class="flex items-center gap-2">
+        <button type="button" class="btn-secondary" onclick="window.history.length > 1 ? window.history.back() : (window.location.href='/warehouse/pages/dashboard.php')">
+          <i class="fa-solid fa-arrow-left text-xs"></i>
+          Quay lại
+        </button>
         <button type="button" onclick="openCreateShelfModal()" class="btn-primary">
           <i class="fa-solid fa-plus text-xs"></i>
           Thêm kệ mới
@@ -353,7 +323,7 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
 
     <!-- ═══════════════ KHU VỰC TÌM KIẾM & BỘ LỌC ═══════════════ -->
     <section class="table-card p-4 mb-4 bg-white">
-      <form method="GET" action="/warehouse/pages/shelves/index.php" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3 items-end text-xs">
+      <form method="GET" action="/warehouse/pages/shelves/manage_shelves.php" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3 items-end text-xs">
         <!-- Tìm kiếm -->
         <div class="md:col-span-2">
           <label class="font-bold text-gray-700 block mb-1">Tìm kiếm mã / tên kệ:</label>
@@ -416,7 +386,7 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
             <i class="fa-solid fa-filter text-xs"></i>
           </button>
           <?php if (!empty($searchKeyword) || !empty($filterKho) || !empty($filterKhuVuc) || !empty($filterLoaiKe) || !empty($filterTrangThai)): ?>
-            <a href="/warehouse/pages/shelves/index.php" class="btn-secondary" style="padding: 8px 12px; margin-top: 18px;" title="Xóa bộ lọc">
+            <a href="/warehouse/pages/shelves/manage_shelves.php" class="btn-secondary" style="padding: 8px 12px; margin-top: 18px;" title="Xóa bộ lọc">
               <i class="fa-solid fa-rotate-left text-xs"></i>
             </a>
           <?php endif; ?>
@@ -429,7 +399,7 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
       <div class="table-card-header">
         <div class="table-card-title">
           <i class="fa-solid fa-list-check" style="color: #B91C1C;"></i>
-          Danh Sách Kệ Hàng Hóa (<?= count($shelvesList) ?> kệ)
+          Danh sách kệ hàng hóa (<?= count($shelvesList) ?> kệ)
         </div>
         <div class="text-xs text-gray-500">
           Đơn vị tính sức chứa: <strong>kg</strong>
@@ -520,11 +490,6 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
     </section>
 
   </main>
-
-  <footer class="dashboard-footer">
-    © 2026 Hệ Thống Quản Lý Chuỗi Kho &nbsp;·&nbsp;
-    <a href="#">Hỗ trợ kỹ thuật</a>
-  </footer>
 </div>
 
 <!-- ═══════════════ MODAL THÊM KỆ MỚI ═══════════════ -->
@@ -533,14 +498,14 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
     <div class="modal-box-header">
       <div class="modal-box-title">
         <i class="fa-solid fa-plus-circle text-red-700"></i>
-        Thêm Kệ Lưu Trữ Mới
+        Thêm kệ lưu trữ mới
       </div>
       <button type="button" class="close-btn" onclick="closeCreateShelfModal()">
         <i class="fa-solid fa-xmark"></i>
       </button>
     </div>
 
-    <form method="POST" action="/warehouse/pages/shelves/index.php">
+    <form method="POST" action="/warehouse/pages/shelves/manage_shelves.php">
       <input type="hidden" name="action" value="create_shelf">
 
       <div class="modal-box-body space-y-3 text-xs">
@@ -635,14 +600,14 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
     <div class="modal-box-header">
       <div class="modal-box-title">
         <i class="fa-solid fa-pen-to-square text-red-700"></i>
-        Cập Nhật Thông Tin Kệ: <span id="edit_title_maKe" class="ml-1 text-gray-900"></span>
+        Cập nhật thông tin kệ: <span id="edit_title_maKe" class="ml-1 text-gray-900"></span>
       </div>
       <button type="button" class="close-btn" onclick="closeEditShelfModal()">
         <i class="fa-solid fa-xmark"></i>
       </button>
     </div>
 
-    <form method="POST" action="/warehouse/pages/shelves/index.php">
+    <form method="POST" action="/warehouse/pages/shelves/manage_shelves.php">
       <input type="hidden" name="action" value="update_shelf">
       <input type="hidden" name="maKe" id="edit_maKe">
 
@@ -738,14 +703,14 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
     <div class="modal-box-header">
       <div class="modal-box-title text-red-700">
         <i class="fa-solid fa-triangle-exclamation"></i>
-        Xác Nhận Xóa / Ngừng Sử Dụng Kệ
+        Xác nhận xóa / ngừng sử dụng kệ
       </div>
       <button type="button" class="close-btn" onclick="closeDeleteShelfModal()">
         <i class="fa-solid fa-xmark"></i>
       </button>
     </div>
 
-    <form method="POST" action="/warehouse/pages/shelves/index.php">
+    <form method="POST" action="/warehouse/pages/shelves/manage_shelves.php">
       <input type="hidden" name="action" value="delete_shelf">
       <input type="hidden" name="maKe" id="delete_maKe">
 

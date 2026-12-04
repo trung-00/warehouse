@@ -1,4 +1,5 @@
 <?php
+// Trang của bộ phận kiểm kê, dùng để chọn kế hoạch và lập biên bản kiểm kê.
 require_once __DIR__ . '/../../includes/auth.php';
 requireLogin();
 
@@ -29,6 +30,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
 
     if ($action === 'submit_audit') {
+        // So sánh mã từ form với mã lưu trong phiên để xác nhận yêu cầu đến từ biểu mẫu kiểm kê.
         $csrfToken = $_POST['csrf_token'] ?? '';
         if ($csrfToken !== $_SESSION['csrf_token']) {
             $_SESSION['flash_error'] = 'Phiên làm việc đã hết hạn hoặc không hợp lệ. Vui lòng thử lại.';
@@ -47,6 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         try {
+            // Gom việc ghi biên bản, các dòng kiểm kê và trạng thái kế hoạch thành một giao dịch.
             $db->beginTransaction();
 
             // 1. Kiểm tra kế hoạch kiểm kê và khóa dòng (chống trùng lặp)
@@ -118,6 +121,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 $tonHeThong = (int)$item['TonHeThong'];
+                // Chênh lệch âm nghĩa là đếm được ít hơn tồn hệ thống, dương nghĩa là đếm được nhiều hơn.
                 $chenhLech  = $thucTe - $tonHeThong;
 
                 $detailsToInsert[] = [
@@ -202,6 +206,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmtUpdatePlan->execute([$planId]);
 
             // Commit transaction
+            // commit() xác nhận biên bản, các dòng chi tiết và trạng thái kế hoạch đã được ghi cùng nhau.
             $db->commit();
 
             // Đổi mới token để chống gửi lại form
@@ -359,36 +364,7 @@ if ($mode === 'list') {
 <body>
 
 <!-- ═══════════════ SIDEBAR ═══════════════ -->
-<aside id="sidebar">
-  <div class="sidebar-brand">
-    <img src="/warehouse/assets/images/logo-icon.svg" alt="Logo" class="w-8 h-8 flex-shrink-0" />
-    <div class="min-w-0">
-      <div class="sidebar-title">Quản Lý Kho</div>
-      <div class="sidebar-subtitle">Hệ thống chuỗi kho</div>
-    </div>
-  </div>
-
-  <nav class="sidebar-nav">
-    <div class="nav-section">Tổng quan</div>
-    <a href="/warehouse/pages/dashboard.php" class="nav-item">
-      <i class="fa-solid fa-house"></i>
-      <span>Trang chủ</span>
-    </a>
-
-    <div class="nav-section">Kiểm kê kho</div>
-    <a href="/warehouse/pages/inventory/create.php" class="nav-item active">
-      <i class="fa-solid fa-clipboard-check"></i>
-      <span>Lập biên bản kiểm kê</span>
-    </a>
-  </nav>
-
-  <div class="sidebar-footer">
-    <a href="/warehouse/auth/logout.php" class="nav-item sidebar-logout-btn">
-      <i class="fa-solid fa-arrow-right-from-bracket"></i>
-      <span>Đăng xuất</span>
-    </a>
-  </div>
-</aside>
+<?php $activePage = 'inventory-create'; require __DIR__ . '/../../includes/sidebar.php'; ?>
 
 <div id="overlay" onclick="closeSidebar()"></div>
 
@@ -446,6 +422,13 @@ if ($mode === 'list') {
   <!-- NỘI DUNG CHÍNH -->
   <main class="dashboard-main">
 
+    <div class="mb-3">
+      <a class="btn-secondary btn-sm" href="/warehouse/pages/dashboard.php">
+        <i class="fa-solid fa-arrow-left text-xs"></i>
+        Quay lại
+      </a>
+    </div>
+
     <!-- Flash Thông báo -->
     <?php if ($flash_success): ?>
       <div class="mb-4 p-3 bg-green-50 border border-green-200 text-green-800 rounded text-xs flex items-center gap-2">
@@ -467,7 +450,6 @@ if ($mode === 'list') {
       <section class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
         <div>
           <h1 class="text-xl font-bold text-gray-900">Lập biên bản kiểm kê</h1>
-          <p class="text-xs text-gray-500 mt-1">Chọn kế hoạch kiểm kê đang ở trạng thái Chờ thực hiện để tiến hành kiểm đếm và lập biên bản.</p>
         </div>
       </section>
 
@@ -475,7 +457,7 @@ if ($mode === 'list') {
         <div class="table-card-header">
           <div class="table-card-title">
             <i class="fa-solid fa-calendar-check" style="color: #B91C1C;"></i>
-            Danh Sách Kế Hoạch Kiểm Kê
+            Danh sách kế hoạch kiểm kê
           </div>
           <div>
             <span class="status-badge status-processing">
@@ -585,7 +567,7 @@ if ($mode === 'list') {
         <div class="table-card-header">
           <div class="table-card-title">
             <i class="fa-solid fa-circle-info" style="color: #B91C1C;"></i>
-            Thông Tin Kế Hoạch Kiểm Kê
+            Thông tin kế hoạch kiểm kê
           </div>
           <div>
             <span class="status-badge status-waiting">
@@ -705,7 +687,6 @@ if ($mode === 'list') {
                         maxlength="1000" 
                         class="form-control w-full text-xs" 
                         placeholder="Ví dụ: Đã kiểm đếm đầy đủ; lô NVL001 có một số bao bì bị hư hỏng..."></textarea>
-              <p class="text-[11px] text-gray-500 mt-1">Ghi chú áp dụng chung cho toàn bộ biên bản kiểm kê.</p>
             </div>
 
             <!-- Thống kê chênh lệch tức thì -->
@@ -889,10 +870,6 @@ if ($mode === 'list') {
     <?php endif; ?>
 
   </main>
-
-  <footer class="dashboard-footer">
-    © 2026 Hệ Thống Quản Lý Chuỗi Kho &nbsp;·&nbsp; Module Lập Biên Bản Kiểm Kê
-  </footer>
 </div>
 
 <script>

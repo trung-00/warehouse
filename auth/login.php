@@ -1,25 +1,30 @@
 <?php
+// Nạp hàm kiểm tra phiên đăng nhập và cấu hình kết nối MySQL.
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../config/database.php';
 
+// Nếu phiên đã có người dùng, chuyển đến trang phù hợp với vai trò.
 if (isLoggedIn()) {
-    header('Location: /warehouse/pages/dashboard.php');
+    header('Location: ' . loginDestination());
     exit;
 }
 
 $error = '';
 $username_val = '';
 
+// Tương tự form trong insert.php: khi phương thức là POST, lấy dữ liệu nhập từ $_POST.
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $username = trim($_POST['username'] ?? '');
     $password = $_POST['password']      ?? '';
     $username_val = htmlspecialchars($username);
 
+    // Nếu thiếu thông tin, tạo thông báo lỗi trước khi truy vấn MySQL.
     if (empty($username) || empty($password)) {
         $error = 'Vui lòng nhập đầy đủ thông tin đăng nhập.';
     } else {
         try {
             $db   = getDB();
+            // Chuẩn bị câu SQL tìm tài khoản theo tên đăng nhập; giá trị được truyền khi execute().
             $stmt = $db->prepare("
                 SELECT u.*, w.name AS warehouse_name 
                 FROM users u 
@@ -29,7 +34,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt->execute([$username]);
             $user = $stmt->fetch();
 
-            if ($user && password_verify($password, $user['password'])) {
+            // So sánh mật khẩu nhập vào với mật khẩu đã lưu; nếu khớp, thiết lập phiên đăng nhập.
+            if ($user && (md5($password) === $user['password'] || password_verify($password, $user['password']))) {
                 session_regenerate_id(true);
                 $_SESSION['user_id']        = $user['id'];
                 $_SESSION['user_name']      = $user['full_name'];
@@ -37,7 +43,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['user_role']      = $user['role'];
                 $_SESSION['warehouse_id']   = $user['warehouse_id'];
                 $_SESSION['warehouse_name'] = $user['warehouse_name'] ?? 'Toàn hệ thống';
-                header('Location: /warehouse/pages/dashboard.php');
+                header('Location: ' . loginDestination());
                 exit;
             } else {
                 $error = 'Tên đăng nhập hoặc mật khẩu không chính xác.';
@@ -58,25 +64,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
   <link rel="stylesheet" href="/warehouse/assets/css/login.css">
 </head>
-<body class="min-h-screen flex items-center justify-center" style="background-color: #F3F4F6;">
+<body class="min-h-screen flex items-center justify-center bg-[#F1F5F9] text-[#1E293B]">
 
-  <div class="w-full max-w-sm mx-4">
+  <div class="w-full max-w-sm mx-4 py-8">
 
-    <!-- Logo & Tiêu đề -->
-    <div class="flex flex-col items-center mb-6">
-      <img src="/warehouse/assets/images/logo.svg" alt="Logo Quản Lý Kho" class="w-14 h-14 mb-3" />
-      <h1 class="text-xl font-bold" style="color: #1F2937;">Quản Lý Kho</h1>
-      <p class="text-sm mt-0.5" style="color: #4B5563;">Hệ thống quản lý chuỗi kho</p>
-    </div>
+    <h1 class="text-2xl font-extrabold tracking-tight text-center mb-4 text-[#1E293B]">Login</h1>
 
     <!-- Khung Form Đăng nhập -->
-    <div class="rounded-lg border p-8" style="background-color: #FFFFFF; border-color: #E5E7EB;">
-      <h2 class="text-lg font-bold mb-1" style="color: #1F2937;">Đăng nhập</h2>
-      <p class="text-sm mb-6" style="color: #6B7280;">Nhập tài khoản để tiếp tục</p>
+    <div class="bd-card p-7">
 
       <!-- Thông báo lỗi nếu có -->
       <?php if ($error): ?>
-      <div class="flex items-start gap-2.5 rounded p-3 text-sm mb-5 border" style="background-color: #FEE2E2; border-color: #B91C1C; color: #B91C1C;">
+      <div class="flex items-start gap-2.5 rounded-lg p-3 text-[13px] mb-5 border border-[#DC2626]/30 bg-red-50 text-[#DC2626]">
         <i class="fa-solid fa-triangle-exclamation mt-0.5 flex-shrink-0"></i>
         <span><?= $error ?></span>
       </div>
@@ -86,10 +85,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         <!-- Tên đăng nhập -->
         <div>
-          <label class="block text-sm font-bold mb-1.5" style="color: #1F2937;">Tên đăng nhập</label>
+          <label class="block text-[13px] font-semibold mb-1.5 text-[#1E293B]">Tên đăng nhập</label>
           <div class="relative">
             <span class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none">
-              <i class="fa-regular fa-user text-sm" style="color: #6B7280;"></i>
+              <i class="fa-regular fa-user text-sm text-[#64748B]"></i>
             </span>
             <input type="text" name="username" value="<?= $username_val ?>"
                    placeholder="Nhập tên đăng nhập"
@@ -99,25 +98,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         <!-- Mật khẩu -->
         <div>
-          <label class="block text-sm font-bold mb-1.5" style="color: #1F2937;">Mật khẩu</label>
+          <label class="block text-[13px] font-semibold mb-1.5 text-[#1E293B]">Mật khẩu</label>
           <div class="relative">
             <span class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none">
-              <i class="fa-solid fa-lock text-sm" style="color: #6B7280;"></i>
+              <i class="fa-solid fa-lock text-sm text-[#64748B]"></i>
             </span>
             <input type="password" id="pwd" name="password"
                    placeholder="Nhập mật khẩu"
                    class="kv-input pr-10" required>
             <button type="button" id="togglePwd"
-                    class="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-500 hover:text-red-700 transition-colors">
+                    class="absolute inset-y-0 right-0 flex items-center pr-3 text-[#64748B] hover:text-[#1565C0] transition-colors">
               <i class="fa-regular fa-eye text-sm" id="eyeIcon"></i>
             </button>
           </div>
         </div>
 
         <!-- Ghi nhớ & Quên mật khẩu -->
-        <div class="flex items-center justify-between text-sm">
-          <label class="flex items-center gap-2 cursor-pointer" style="color: #1F2937;">
-            <input type="checkbox" name="remember" class="w-4 h-4 rounded" style="accent-color: #B91C1C;">
+        <div class="flex items-center justify-between text-[13px]">
+          <label class="flex items-center gap-2 cursor-pointer text-[#475569]">
+            <input type="checkbox" name="remember" class="w-4 h-4 rounded accent-[#1565C0]">
             Ghi nhớ đăng nhập
           </label>
           <a href="#" class="link-accent">Quên mật khẩu?</a>
@@ -131,38 +130,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
       </form>
     </div>
-
-    <!-- Hướng dẫn tài khoản demo -->
-    <div class="mt-4 p-3 bg-white rounded border border-gray-200 text-xs text-gray-600">
-      <p class="font-bold text-gray-800 mb-1.5 flex items-center gap-1.5">
-        <i class="fa-solid fa-key" style="color: #B91C1C;"></i>
-        Tài khoản thử nghiệm (Mật khẩu: password123)
-      </p>
-      <div class="space-y-1">
-        <div class="flex justify-between items-center py-0.5 border-b border-gray-100">
-          <span>Nhân viên: <strong class="text-gray-900">nhanvien</strong> (Nguyễn Văn B)</span>
-          <span class="text-[10px] bg-green-50 text-green-700 px-1.5 py-0.5 rounded border border-green-200">Kho Thành Phẩm 1</span>
-        </div>
-        <div class="flex justify-between items-center py-0.5 border-b border-gray-100">
-          <span>Quản lý kho: <strong class="text-gray-900">quanly</strong> (Trần Quản Lý)</span>
-          <span class="text-[10px] bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded border border-amber-200">Quản lý kho</span>
-        </div>
-        <div class="flex justify-between items-center py-0.5 border-b border-gray-100">
-          <span>Ban Giám Đốc: <strong class="text-gray-900">giamdoc</strong> (Nguyễn Giám Đốc)</span>
-          <span class="text-[10px] bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded border border-indigo-200">Duyệt kiểm kê</span>
-        </div>
-        <div class="flex justify-between items-center py-0.5 border-b border-gray-100">
-          <span>Bộ phận kiểm kê: <strong class="text-gray-900">kiemke</strong> (Nguyễn Kiểm Kê)</span>
-          <span class="text-[10px] bg-sky-50 text-sky-700 px-1.5 py-0.5 rounded border border-sky-200">Lập biên bản</span>
-        </div>
-        <div class="flex justify-between items-center py-0.5">
-          <span>Quản trị viên: <strong class="text-gray-900">admin</strong></span>
-          <span class="text-[10px] bg-red-50 text-red-700 px-1.5 py-0.5 rounded border border-red-200">Quản lý tài khoản</span>
-        </div>
-      </div>
-    </div>
-
-    <p class="text-center text-xs mt-4" style="color: #6B7280;">© 2026 Hệ Thống Quản Lý Kho</p>
   </div>
 
   <script>

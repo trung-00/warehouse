@@ -9,9 +9,10 @@ if (!isAdmin()) {
 }
 
 $user = getCurrentUser();
-$initials = mb_strtoupper(mb_substr($user['name'], 0, 1));
+$initials = getUserInitials($user['name']);
 $db = getDB();
 
+// Truy vấn dữ liệu tài khoản cần đưa lên trang quản lý.
 try {
     $stmtUsers = $db->query("
         SELECT u.*, w.name AS warehouse_name 
@@ -37,103 +38,27 @@ try {
 <body>
 
 <!-- SIDEBAR -->
-<aside id="sidebar">
-  <div class="sidebar-brand">
-    <img src="/warehouse/assets/images/logo-icon.svg" alt="Logo" class="w-8 h-8 flex-shrink-0" />
-    <div class="min-w-0">
-      <div class="sidebar-title">Quản Lý Kho</div>
-      <div class="sidebar-subtitle">Hệ thống chuỗi kho</div>
-    </div>
-  </div>
-
-  <nav class="sidebar-nav">
-    <div class="nav-section">Tổng quan</div>
-    <a href="/warehouse/pages/dashboard.php" class="nav-item">
-      <i class="fa-solid fa-house"></i>
-      <span>Trang chủ</span>
-    </a>
-
-    <div class="nav-section">Hệ thống</div>
-    <a href="/warehouse/pages/accounts/index.php" class="nav-item active">
-      <i class="fa-solid fa-users-gear"></i>
-      <span>Quản lý tài khoản</span>
-    </a>
-  </nav>
-
-  <div class="sidebar-footer">
-    <a href="/warehouse/auth/logout.php" class="nav-item sidebar-logout-btn">
-      <i class="fa-solid fa-arrow-right-from-bracket"></i>
-      <span>Đăng xuất</span>
-    </a>
-  </div>
-</aside>
+<?php $activePage = 'accounts'; require __DIR__ . '/../../includes/sidebar.php'; ?>
 
 <div id="overlay" onclick="closeSidebar()"></div>
 
 <!-- MAIN WRAPPER -->
 <div id="main-wrap">
-  <header id="topbar">
-    <button onclick="toggleSidebar()" class="lg:hidden p-1.5 rounded hover:bg-gray-100 text-gray-700 mr-1">
-      <i class="fa-solid fa-bars text-base"></i>
-    </button>
-
-    <div class="flex items-center gap-1.5 text-sm flex-1 min-w-0">
-      <a href="/warehouse/pages/dashboard.php" class="text-gray-400 hover:text-red-700">
-        <i class="fa-solid fa-house text-xs"></i>
-      </a>
-      <span class="text-gray-400">/</span>
-      <span class="breadcrumb-label">Quản lý tài khoản</span>
-    </div>
-
-    <div class="flex items-center gap-3">
-      <div class="hidden sm:flex badge-branch">
-        <i class="fa-solid fa-shield-halved text-xs" style="color: #B91C1C;"></i>
-        <span>Quản trị viên</span>
-      </div>
-
-      <div class="relative" id="userDropWrap">
-        <button id="userDropBtn" onclick="toggleDrop()" class="flex items-center gap-2 pl-1 pr-3 py-1 rounded border border-transparent hover:border-gray-300">
-          <div class="kv-avatar w-7 h-7 text-xs flex-shrink-0"><?= $initials ?></div>
-          <div class="hidden sm:block text-left leading-tight">
-            <p class="text-xs font-bold text-gray-800 whitespace-nowrap"><?= htmlspecialchars($user['name']) ?></p>
-          </div>
-          <i class="fa-solid fa-chevron-down text-gray-500 hidden sm:block text-[10px]"></i>
-        </button>
-
-        <div id="userDrop">
-          <div class="user-drop-header">
-            <div class="flex items-center gap-2.5">
-              <div class="kv-avatar w-9 h-9 text-sm flex-shrink-0"><?= $initials ?></div>
-              <div class="min-w-0">
-                <p class="text-sm font-bold text-gray-900 truncate"><?= htmlspecialchars($user['name']) ?></p>
-                <p class="text-xs text-gray-500 truncate"><?= htmlspecialchars($user['username']) ?></p>
-                <span class="<?= getRoleBadgeClass($user['role']) ?> inline-block mt-1">
-                  <?= getRoleLabel($user['role']) ?>
-                </span>
-              </div>
-            </div>
-          </div>
-          <div class="user-drop-body">
-            <a href="/warehouse/auth/logout.php" class="user-drop-logout">
-              <i class="fa-solid fa-arrow-right-from-bracket text-xs w-4 text-center"></i>
-              <span>Đăng xuất</span>
-            </a>
-          </div>
-        </div>
-      </div>
-    </div>
-  </header>
+  <?php renderTopbar([['label' => 'Quản lý tài khoản']], 'Quản trị viên'); ?>
 
   <main class="dashboard-main dashboard-main-wide">
     <section class="action-box">
       <div>
         <h3 class="action-title">
           <i class="fa-solid fa-users-gear" style="color: #B91C1C;"></i>
-          Danh Sách Tài Khoản Hệ Thống
+          Danh sách tài khoản hệ thống
         </h3>
-        <p class="action-desc">
-          Xem danh mục người dùng và phân quyền kho phụ trách trong hệ thống.
-        </p>
+      </div>
+      <div>
+        <button type="button" class="btn-secondary btn-sm" onclick="window.history.length > 1 ? window.history.back() : (window.location.href='/warehouse/pages/dashboard.php')">
+          <i class="fa-solid fa-arrow-left text-xs"></i>
+          Quay lại
+        </button>
       </div>
     </section>
 
@@ -141,7 +66,7 @@ try {
       <div class="table-card-header">
         <div class="table-card-title">
           <i class="fa-solid fa-id-card" style="color: #B91C1C;"></i>
-          Tài Khoản Hiện Có (<?= count($userList) ?>)
+          Tài khoản hiện có (<?= count($userList) ?>)
         </div>
       </div>
 
@@ -184,11 +109,6 @@ try {
       </div>
     </section>
   </main>
-
-  <footer class="dashboard-footer">
-    © 2026 Hệ Thống Quản Lý Chuỗi Kho &nbsp;·&nbsp;
-    <a href="#">Hỗ trợ kỹ thuật</a>
-  </footer>
 </div>
 
 <script>

@@ -1,4 +1,5 @@
 <?php
+// Trang danh sách biên bản kiểm kê để Ban Giám Đốc tìm và mở biên bản cần xem.
 require_once __DIR__ . '/../../includes/auth.php';
 requireLogin();
 
@@ -51,6 +52,7 @@ if (!empty($whereClauses)) {
 }
 $sql .= " ORDER BY CASE WHEN b.TrangThai = 'Chờ phê duyệt' THEN 1 WHEN b.TrangThai = 'Đã phê duyệt' THEN 2 ELSE 3 END, b.NgayLap DESC";
 
+// PDO tách câu SQL trong prepare() khỏi giá trị bộ lọc trong execute(). fetchAll() lấy các dòng kết quả.
 $stmt = $db->prepare($sql);
 $stmt->execute($params);
 $auditList = $stmt->fetchAll();
@@ -71,37 +73,7 @@ $phamViList = $db->query("SELECT DISTINCT PhamViKiemKe FROM BIENBAN_KIEMKE ORDER
 <body>
 
 <!-- ═══════════════ SIDEBAR ═══════════════ -->
-<aside id="sidebar">
-  <div class="sidebar-brand">
-    <img src="/warehouse/assets/images/logo-icon.svg" alt="Logo" class="w-8 h-8 flex-shrink-0" />
-    <div class="min-w-0">
-      <div class="sidebar-title">Quản Lý Kho</div>
-      <div class="sidebar-subtitle">Hệ thống chuỗi kho</div>
-    </div>
-  </div>
-
-  <nav class="sidebar-nav">
-    <div class="nav-section">Tổng quan</div>
-    <a href="/warehouse/pages/dashboard.php" class="nav-item">
-      <i class="fa-solid fa-house"></i>
-      <span>Trang chủ</span>
-    </a>
-
-    <!-- Ban Giám Đốc có menu Phê duyệt kiểm kê -->
-    <div class="nav-section">Kiểm kê & Phê duyệt</div>
-    <a href="/warehouse/pages/inventory/index.php" class="nav-item active">
-      <i class="fa-solid fa-clipboard-check"></i>
-      <span>Phê duyệt kiểm kê</span>
-    </a>
-  </nav>
-
-  <div class="sidebar-footer">
-    <a href="/warehouse/auth/logout.php" class="nav-item sidebar-logout-btn">
-      <i class="fa-solid fa-arrow-right-from-bracket"></i>
-      <span>Đăng xuất</span>
-    </a>
-  </div>
-</aside>
+<?php $activePage = 'inventory-review'; require __DIR__ . '/../../includes/sidebar.php'; ?>
 
 <div id="overlay" onclick="closeSidebar()"></div>
 
@@ -185,17 +157,20 @@ $phamViList = $db->query("SELECT DISTINCT PhamViKiemKe FROM BIENBAN_KIEMKE ORDER
       <div>
         <h3 class="action-title">
           <i class="fa-solid fa-clipboard-check" style="color: #B91C1C;"></i>
-          Danh Sách Biên Bản Kiểm Kê Cần Duyệt
+          Danh sách biên bản kiểm kê cần duyệt
         </h3>
-        <p class="action-desc">
-          Ban Giám Đốc tiếp nhận các biên bản có phát sinh chênh lệch kiểm đếm thực tế để xem xét giải trình và phê duyệt điều chỉnh số liệu tồn kho.
-        </p>
+      </div>
+      <div>
+        <button type="button" class="btn-secondary btn-sm" onclick="window.history.length > 1 ? window.history.back() : (window.location.href='/warehouse/pages/dashboard.php')">
+          <i class="fa-solid fa-arrow-left text-xs"></i>
+          Quay lại
+        </button>
       </div>
     </section>
 
     <!-- ═══════════════ THANH TÌM KIẾM & BỘ LỌC ═══════════════ -->
     <section class="table-card p-4 mb-4 bg-white">
-      <form method="GET" action="/warehouse/pages/inventory/index.php" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3 items-end text-xs">
+      <form method="GET" action="/warehouse/pages/inventory/audit_reports.php" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3 items-end text-xs">
         <!-- Ô nhập từ khóa tìm kiếm (Mã biên bản, Tên kế hoạch kiểm kê) -->
         <div class="md:col-span-2">
           <label class="font-bold text-gray-700 block mb-1">Tìm kiếm từ khóa:</label>
@@ -237,7 +212,7 @@ $phamViList = $db->query("SELECT DISTINCT PhamViKiemKe FROM BIENBAN_KIEMKE ORDER
             Lọc
           </button>
           <?php if (!empty($searchKeyword) || !empty($filterPhamVi) || !empty($filterStatus)): ?>
-            <a href="/warehouse/pages/inventory/index.php" class="btn-secondary" style="padding: 8px 12px; margin-top: 18px;" title="Xóa bộ lọc">
+            <a href="/warehouse/pages/inventory/audit_reports.php" class="btn-secondary" style="padding: 8px 12px; margin-top: 18px;" title="Xóa bộ lọc">
               <i class="fa-solid fa-rotate-left text-xs"></i>
             </a>
           <?php endif; ?>
@@ -250,7 +225,7 @@ $phamViList = $db->query("SELECT DISTINCT PhamViKiemKe FROM BIENBAN_KIEMKE ORDER
       <div class="table-card-header">
         <div class="table-card-title">
           <i class="fa-solid fa-list" style="color: #B91C1C;"></i>
-          Danh Sách Biên Bản Kiểm Kê (<?= count($auditList) ?> biên bản)
+          Danh sách biên bản kiểm kê (<?= count($auditList) ?> biên bản)
         </div>
       </div>
 
@@ -318,11 +293,6 @@ $phamViList = $db->query("SELECT DISTINCT PhamViKiemKe FROM BIENBAN_KIEMKE ORDER
     </section>
 
   </main>
-
-  <footer class="dashboard-footer">
-    © 2026 Hệ Thống Quản Lý Chuỗi Kho &nbsp;·&nbsp;
-    <a href="#">Hỗ trợ kỹ thuật</a>
-  </footer>
 </div>
 
 <script>

@@ -1,4 +1,5 @@
 <?php
+// Dùng cURL để gửi yêu cầu đăng nhập từ PHP và lưu cookie cho các lần kiểm tra tiếp theo.
 $ch = curl_init();
 curl_setopt($ch, CURLOPT_URL, "http://localhost:8080/warehouse/auth/login.php");
 curl_setopt($ch, CURLOPT_POST, 1);
