@@ -60,14 +60,14 @@ if ($min > $max) {
 try {
     $db = getDB();
     $stmt = $db->prepare("
-        UPDATE tonkho
+        UPDATE TONKHO
         SET TonToiThieu = ?, TonToiDa = ?
         WHERE MaKho = ? AND MaHangHoa = ?
     ");
     $stmt->execute([$min, $max, $maKho, $maHangHoa]);
 
     if ($stmt->rowCount() === 0) {
-        $chk = $db->prepare("SELECT COUNT(*) FROM tonkho WHERE MaKho = ? AND MaHangHoa = ?");
+        $chk = $db->prepare("SELECT COUNT(*) FROM TONKHO WHERE MaKho = ? AND MaHangHoa = ?");
         $chk->execute([$maKho, $maHangHoa]);
         if ((int)$chk->fetchColumn() === 0) {
             http_response_code(404);

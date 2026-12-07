@@ -1,0 +1,138 @@
+.production-tracking-filters {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(230px, .75fr) 1fr;
+  align-items: end;
+  gap: 16px;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--bd-border);
+}
+
+.production-tracking-filters label {
+  display: grid;
+  gap: 6px;
+  color: var(--bd-text-secondary);
+  font-size: 14px;
+}
+
+.production-tracking-filters select {
+  width: 100%;
+  min-height: 40px;
+}
+
+.production-tracking-table {
+  min-width: 850px;
+  table-layout: fixed;
+}
+
+.production-tracking-table td {
+  height: 65px;
+}
+
+.production-tracking-table th:nth-child(n+3),
+.production-tracking-table td:nth-child(n+3) {
+  white-space: nowrap;
+}
+
+.production-tracking-view {
+  padding: 6px 9px;
+}
+
+.production-tracking-table :is(th, td):last-child {
+  text-align: right;
+}
+
+.production-tracking td.production-tracking-empty,
+.production-tracking-dialog td.production-tracking-empty {
+  padding: 28px 12px;
+  color: var(--bd-text-muted);
+  text-align: center;
+}
+
+.production-tracking-total,
+.production-tracking-exit {
+  padding: 14px 20px;
+  border-top: 1px solid var(--bd-border);
+}
+
+.production-tracking-total {
+  color: var(--bd-text-muted);
+  font-size: 14px;
+}
+
+.production-tracking-exit {
+  display: flex;
+  justify-content: flex-end;
+  background: var(--bd-bg);
+}
+
+.production-tracking-exit a {
+  justify-content: center;
+  min-width: 96px;
+}
+
+.production-tracking-dialog {
+  width: min(760px, calc(100% - 2rem));
+  max-height: 90vh;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--bd-border);
+  border-radius: 8px;
+  background: var(--bd-surface);
+  color: var(--bd-text);
+  box-shadow: 0 12px 30px rgb(15 23 42 / 20%);
+}
+
+.production-tracking-dialog::backdrop {
+  background: rgb(15 23 42 / 48%);
+}
+
+.production-tracking-meta {
+  display: grid;
+  gap: 5px;
+  padding: 14px 20px;
+  font-size: 14px;
+}
+
+.production-tracking-meta dt,
+.production-tracking-close {
+  color: var(--bd-text-muted);
+}
+
+.production-tracking-close {
+  padding: 4px 8px;
+}
+
+.production-tracking-detail-table .production-tracking-number {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.production-tracking-detail-table {
+  min-width: 380px;
+  border-top: 1px solid var(--bd-border);
+}
+
+.production-tracking-detail-table td {
+  height: 58px;
+}
+
+@media (max-width: 1200px) {
+  .production-tracking-filters {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .production-tracking-table {
+    min-width: 800px;
+  }
+}
+
+@media (max-width: 760px) {
+  .production-tracking-filters {
+    grid-template-columns: 1fr;
+  }
+
+  .production-tracking-table {
+    min-width: 750px;
+  }
+}

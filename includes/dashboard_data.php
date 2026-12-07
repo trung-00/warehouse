@@ -1,4 +1,5 @@
 <?php
+const WAREHOUSE_EXPIRY_WARNING_DAYS = 30;
 /**
  * Truy vấn dữ liệu 5 thẻ trên Dashboard theo phân quyền vai trò
  * và bộ lọc kho (dành cho Bộ phận quản lý kho).
@@ -9,32 +10,32 @@ function getWarehouseScopeFilter($user, $alias = 'w', $selectedWarehouseId = nul
     $role = $user['role'] ?? '';
     $warehouseId = $user['warehouse_id'] ?? null;
 
-    if ($role === 'staff' || ($role === 'stocktaking' && !empty($warehouseId))) {
+    if ($role === 'staff') {
         if (empty($warehouseId)) {
             return ['sql' => '1 = 0', 'params' => []];
         }
-        return ['sql' => "{$alias}.id = ?", 'params' => [$warehouseId]];
+        return ['sql' => "{$alias}.ma_kho = ?", 'params' => [$warehouseId]];
     }
 
     // Bộ phận quản lý kho (manager) và các vai trò toàn hệ thống:
     // Phạm vi kho gồm Kho Nguyên liệu 1..5 và Kho Thành phẩm 1..5
     if (!empty($selectedWarehouseId) && $selectedWarehouseId !== 'all') {
         return [
-            'sql' => "{$alias}.type IN ('nguyen_lieu', 'thanh_pham') AND {$alias}.id = ?",
+            'sql' => "{$alias}.loai_kho IN ('nguyen_lieu', 'thanh_pham') AND {$alias}.ma_kho = ?",
             'params' => [$selectedWarehouseId],
         ];
     }
 
-    return ['sql' => "{$alias}.type IN ('nguyen_lieu', 'thanh_pham')", 'params' => []];
+    return ['sql' => "{$alias}.loai_kho IN ('nguyen_lieu', 'thanh_pham')", 'params' => []];
 }
 
 // Đọc danh sách kho làm dữ liệu cho bộ lọc trên trang tổng quan.
 function getManagedWarehousesList(PDO $db): array {
     $sql = "
-        SELECT id, name, type
+        SELECT ma_kho AS id, ten_kho AS name, loai_kho AS type
         FROM warehouses
-        WHERE type IN ('nguyen_lieu', 'thanh_pham')
-        ORDER BY type ASC, id ASC
+        WHERE loai_kho IN ('nguyen_lieu', 'thanh_pham')
+        ORDER BY loai_kho ASC, ma_kho ASC
     ";
     return $db->query($sql)->fetchAll(PDO::FETCH_ASSOC);
 }
@@ -51,16 +52,16 @@ function getDashboardCardData(PDO $db, array $user, string $cardKey, ?string $se
                 SELECT
                     h.TenHangHoa,
                     h.LoaiHang,
-                    w.name AS TenKho,
+                    w.ten_kho AS TenKho,
                     t.SoLuongTon,
                     t.TonToiThieu
-                FROM tonkho t
-                INNER JOIN hanghoa h ON t.MaHangHoa = h.MaHangHoa
-                INNER JOIN warehouses w ON t.MaKho = w.id
+                FROM TONKHO t
+                INNER JOIN HANGHOA h ON t.MaHangHoa = h.MaHangHoa
+                INNER JOIN warehouses w ON t.MaKho = w.ma_kho
                 WHERE t.TonToiThieu IS NOT NULL
                   AND t.SoLuongTon < t.TonToiThieu
                   AND {$whereScope}
-                ORDER BY (t.TonToiThieu - t.SoLuongTon) DESC, h.TenHangHoa ASC, w.id ASC
+                ORDER BY (t.TonToiThieu - t.SoLuongTon) DESC, h.TenHangHoa ASC, w.ma_kho ASC
             ";
             $stmt = $db->prepare($sql);
             $stmt->execute($params);
@@ -71,37 +72,38 @@ function getDashboardCardData(PDO $db, array $user, string $cardKey, ?string $se
                 SELECT
                     h.TenHangHoa,
                     h.LoaiHang,
-                    w.name AS TenKho,
+                    w.ten_kho AS TenKho,
                     t.SoLuongTon,
                     t.TonToiDa
-                FROM tonkho t
-                INNER JOIN hanghoa h ON t.MaHangHoa = h.MaHangHoa
-                INNER JOIN warehouses w ON t.MaKho = w.id
+                FROM TONKHO t
+                INNER JOIN HANGHOA h ON t.MaHangHoa = h.MaHangHoa
+                INNER JOIN warehouses w ON t.MaKho = w.ma_kho
                 WHERE t.TonToiDa IS NOT NULL
                   AND t.SoLuongTon > t.TonToiDa
                   AND {$whereScope}
-                ORDER BY (t.SoLuongTon - t.TonToiDa) DESC, h.TenHangHoa ASC, w.id ASC
+                ORDER BY (t.SoLuongTon - t.TonToiDa) DESC, h.TenHangHoa ASC, w.ma_kho ASC
             ";
             $stmt = $db->prepare($sql);
             $stmt->execute($params);
             return $stmt->fetchAll(PDO::FETCH_ASSOC);
 
         case 'expiring_soon':
+            $warningDays = WAREHOUSE_EXPIRY_WARNING_DAYS;
             $sql = "
                 SELECT
                     h.TenHangHoa,
                     h.LoaiHang,
-                    w.name AS TenKho,
+                    w.ten_kho AS TenKho,
                     DATE_FORMAT(l.HanSuDung, '%d/%m/%Y') AS HanSuDung,
                     l.MaLo,
                     l.SoLuongTon AS SoLuong,
                     h.DonViTinh
-                FROM lohang l
-                INNER JOIN hanghoa h ON l.MaHangHoa = h.MaHangHoa
-                INNER JOIN warehouses w ON l.MaKho = w.id
+                FROM LOHANG l
+                INNER JOIN HANGHOA h ON l.MaHangHoa = h.MaHangHoa
+                INNER JOIN warehouses w ON l.MaKho = w.ma_kho
                 WHERE l.SoLuongTon > 0
                   AND l.HanSuDung >= CURDATE()
-                  AND l.HanSuDung <= DATE_ADD(CURDATE(), INTERVAL 30 DAY)
+                  AND l.HanSuDung <= DATE_ADD(CURDATE(), INTERVAL {$warningDays} DAY)
                   AND {$whereScope}
                 ORDER BY l.HanSuDung ASC, l.MaLo ASC
             ";
@@ -114,14 +116,14 @@ function getDashboardCardData(PDO $db, array $user, string $cardKey, ?string $se
                 SELECT
                     h.TenHangHoa,
                     h.LoaiHang,
-                    w.name AS TenKho,
+                    w.ten_kho AS TenKho,
                     DATE_FORMAT(l.HanSuDung, '%d/%m/%Y') AS HanSuDung,
                     l.MaLo,
                     l.SoLuongTon AS SoLuong,
                     h.DonViTinh
-                FROM lohang l
-                INNER JOIN hanghoa h ON l.MaHangHoa = h.MaHangHoa
-                INNER JOIN warehouses w ON l.MaKho = w.id
+                FROM LOHANG l
+                INNER JOIN HANGHOA h ON l.MaHangHoa = h.MaHangHoa
+                INNER JOIN warehouses w ON l.MaKho = w.ma_kho
                 WHERE l.SoLuongTon > 0
                   AND l.HanSuDung < CURDATE()
                   AND {$whereScope}
@@ -134,16 +136,16 @@ function getDashboardCardData(PDO $db, array $user, string $cardKey, ?string $se
         case 'assigned_warehouses':
             $sql = "
                 SELECT
-                    w.id,
-                    w.name AS TenKho,
+                    w.ma_kho AS id,
+                    w.ten_kho AS TenKho,
                     CASE
-                        WHEN w.type = 'nguyen_lieu' THEN 'Nguyên liệu'
-                        WHEN w.type = 'thanh_pham' THEN 'Thành phẩm'
+                        WHEN w.loai_kho = 'nguyen_lieu' THEN 'Nguyên liệu'
+                        WHEN w.loai_kho = 'thanh_pham' THEN 'Thành phẩm'
                         ELSE 'Khác'
                     END AS LoaiKho
                 FROM warehouses w
                 WHERE {$whereScope}
-                ORDER BY w.type ASC, w.id ASC
+                ORDER BY w.loai_kho ASC, w.ma_kho ASC
             ";
             $stmt = $db->prepare($sql);
             $stmt->execute($params);

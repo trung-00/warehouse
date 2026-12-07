@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/warehouse_codes.php';
 
 // Đọc một trường dạng chữ và bỏ khoảng trắng thừa ở hai đầu.
 function goodsRequestValue(array $input, string $key): string {
@@ -13,7 +14,7 @@ function goodsDateIsValid(string $value): bool {
 
 // Thêm hàng mới hoặc cập nhật hàng theo mã được truyền vào.
 function saveGoods(PDO $db, ?string $code, ?string $oldWarehouse, array $input, array $warehouses, array $types): string {
-    $name = goodsRequestValue($input, 'name');
+    $name = trim(preg_replace('/\s+/u', ' ', goodsRequestValue($input, 'name')) ?? '');
     $unit = goodsRequestValue($input, 'unit');
     $type = goodsRequestValue($input, 'type');
     $warehouse = goodsRequestValue($input, 'warehouse');
@@ -43,16 +44,16 @@ function saveGoods(PDO $db, ?string $code, ?string $oldWarehouse, array $input, 
         if ($code === null) {
             // Sinh mã tiếp theo theo nhóm nguyên liệu (NL) hoặc thành phẩm (TP).
             $prefix = $type === 'nguyen_lieu' ? 'NL' : 'TP';
-            $stmt = $db->prepare('SELECT COALESCE(MAX(CAST(SUBSTRING(MaHangHoa, 3) AS UNSIGNED)), 0) FROM hanghoa WHERE MaHangHoa REGEXP ?');
+            $stmt = $db->prepare('SELECT COALESCE(MAX(CAST(SUBSTRING(MaHangHoa, 3) AS UNSIGNED)), 0) FROM HANGHOA WHERE MaHangHoa REGEXP ?');
             $stmt->execute(['^' . $prefix . '[0-9]{1,12}$']);
-            $code = $prefix . str_pad((string)((int)$stmt->fetchColumn() + 1), 3, '0', STR_PAD_LEFT);
-            $stmt = $db->prepare('INSERT INTO hanghoa (MaHangHoa, TenHangHoa, DonViTinh, LoaiHang, DungTich, DangKinhDoanh) VALUES (?, ?, ?, ?, ?, ?)');
+            $code = warehouseNumberedCode($prefix, (int)$stmt->fetchColumn() + 1);
+            $stmt = $db->prepare('INSERT INTO HANGHOA (MaHangHoa, TenHangHoa, DonViTinh, LoaiHang, DungTich, DangKinhDoanh) VALUES (?, ?, ?, ?, ?, ?)');
             $stmt->execute([$code, $name, $unit, $types[$type], $capacity, $active]);
         } else {
             lockGoods($db, $code);
-            $stmt = $db->prepare("SELECT t.*, w.type AS warehouse_type,
-                EXISTS(SELECT 1 FROM lohang l WHERE l.MaHangHoa = t.MaHangHoa AND l.MaKho = t.MaKho) AS has_lot
-                FROM tonkho t LEFT JOIN warehouses w ON w.id = t.MaKho WHERE t.MaHangHoa = ? FOR UPDATE");
+            $stmt = $db->prepare("SELECT t.*, w.loai_kho AS warehouse_type,
+                EXISTS(SELECT 1 FROM LOHANG l WHERE l.MaHangHoa = t.MaHangHoa AND l.MaKho = t.MaKho) AS has_lot
+                FROM TONKHO t LEFT JOIN warehouses w ON w.ma_kho = t.MaKho WHERE t.MaHangHoa = ? FOR UPDATE");
             $stmt->execute([$code]);
             $stock = array_column($stmt->fetchAll(), null, 'MaKho');
             if ($oldWarehouse !== $warehouse && $oldWarehouse !== null) {
@@ -60,7 +61,7 @@ function saveGoods(PDO $db, ?string $code, ?string $oldWarehouse, array $input, 
                 if (!$old || (int)$old['SoLuongTon'] !== 0 || $old['has_lot'] || isset($stock[$warehouse])) {
                     throw new DomainException('Không thể đổi kho khi hàng đã có lô, còn tồn hoặc đã được quản lý ở kho đích.');
                 }
-                $stmt = $db->prepare('UPDATE tonkho SET MaKho = ? WHERE MaHangHoa = ? AND MaKho = ?');
+                $stmt = $db->prepare('UPDATE TONKHO SET MaKho = ? WHERE MaHangHoa = ? AND MaKho = ?');
                 $stmt->execute([$warehouse, $code, $oldWarehouse]);
                 unset($stock[$oldWarehouse]);
             }
@@ -69,11 +70,11 @@ function saveGoods(PDO $db, ?string $code, ?string $oldWarehouse, array $input, 
                     throw new DomainException('Các kho đang quản lý mặt hàng phải phù hợp với loại hàng hóa.');
                 }
             }
-            $stmt = $db->prepare('UPDATE hanghoa SET TenHangHoa = ?, DonViTinh = ?, LoaiHang = ?, DungTich = ?, DangKinhDoanh = ? WHERE MaHangHoa = ?');
+            $stmt = $db->prepare('UPDATE HANGHOA SET TenHangHoa = ?, DonViTinh = ?, LoaiHang = ?, DungTich = ?, DangKinhDoanh = ? WHERE MaHangHoa = ?');
             $stmt->execute([$name, $unit, $types[$type], $capacity, $active, $code]);
         }
         // Tạo dòng danh mục tại kho được chọn hoặc cập nhật ngày nếu dòng đã có.
-        $stmt = $db->prepare('INSERT INTO tonkho (MaKho, MaHangHoa, NgaySanXuatDanhMuc, HanSuDungDanhMuc) VALUES (?, ?, ?, ?)
+        $stmt = $db->prepare('INSERT INTO TONKHO (MaKho, MaHangHoa, NgaySanXuatDanhMuc, HanSuDungDanhMuc) VALUES (?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE NgaySanXuatDanhMuc = VALUES(NgaySanXuatDanhMuc), HanSuDungDanhMuc = VALUES(HanSuDungDanhMuc)');
         $stmt->execute([$warehouse, $code, $made, $expiry]);
         $db->commit();
@@ -81,6 +82,9 @@ function saveGoods(PDO $db, ?string $code, ?string $oldWarehouse, array $input, 
     } catch (Throwable $e) {
         if ($db->inTransaction()) $db->rollBack();
         if ($e instanceof PDOException && (int)($e->errorInfo[1] ?? 0) === 1062) {
+            if (str_contains($e->errorInfo[2] ?? '', 'uq_hanghoa_ten')) {
+                throw new DomainException('Tên hàng hóa đã tồn tại. Vui lòng nhập tên khác.');
+            }
             throw new DomainException('Mã hàng vừa được cấp cho hàng hóa khác. Vui lòng lưu lại.');
         }
         throw $e;
@@ -89,7 +93,7 @@ function saveGoods(PDO $db, ?string $code, ?string $oldWarehouse, array $input, 
 
 // Khóa dòng hàng hóa trong giao dịch để tránh hai thao tác ghi cùng lúc.
 function lockGoods(PDO $db, string $code): void {
-    $stmt = $db->prepare('SELECT MaHangHoa FROM hanghoa WHERE MaHangHoa = ? FOR UPDATE');
+    $stmt = $db->prepare('SELECT MaHangHoa FROM HANGHOA WHERE MaHangHoa = ? FOR UPDATE');
     $stmt->execute([$code]);
     if (!$stmt->fetchColumn()) throw new DomainException('Không tìm thấy hàng hóa.');
 }
@@ -99,7 +103,7 @@ function deleteGoods(PDO $db, string $code): bool {
     $db->beginTransaction();
     try {
         lockGoods($db, $code);
-        $stmt = $db->prepare('SELECT SoLuongTon FROM tonkho WHERE MaHangHoa = ? FOR UPDATE');
+        $stmt = $db->prepare('SELECT SoLuongTon FROM TONKHO WHERE MaHangHoa = ? FOR UPDATE');
         $stmt->execute([$code]);
         foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $stock) {
             if ((int)$stock !== 0) {
@@ -107,9 +111,9 @@ function deleteGoods(PDO $db, string $code): bool {
                 return false;
             }
         }
-        $stmt = $db->prepare('DELETE FROM tonkho WHERE MaHangHoa = ?');
+        $stmt = $db->prepare('DELETE FROM TONKHO WHERE MaHangHoa = ?');
         $stmt->execute([$code]);
-        $stmt = $db->prepare('DELETE FROM hanghoa WHERE MaHangHoa = ?');
+        $stmt = $db->prepare('DELETE FROM HANGHOA WHERE MaHangHoa = ?');
         $stmt->execute([$code]);
         $db->commit();
         return true;

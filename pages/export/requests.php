@@ -6,13 +6,13 @@ requireLogin();
 
 // Phân quyền: Nhân viên kho thực hiện chức năng Lập phiếu xuất kho
 if (!isStaff()) {
-    header('Location: /warehouse/pages/dashboard.php');
+    header('Location: ' . appUrl('/pages/dashboard.php'));
     exit;
 }
 
 $user = getCurrentUser();
 $initials = getUserInitials($user['name']);
-$maKhoNhanVien = $user['warehouse_id'] ?? 'KTP01';
+$maKhoNhanVien = $user['warehouse_id'];
 
 $db = getDB();
 $flash_success = $_SESSION['flash_success'] ?? null;
@@ -52,7 +52,7 @@ try {
   <title>Lập phiếu xuất kho — Quản Lý Kho</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-  <link rel="stylesheet" href="/warehouse/assets/css/dashboard.css">
+  <link rel="stylesheet" href="<?= appUrl('/assets/css/dashboard.css') ?>">
 </head>
 <body>
 
@@ -71,7 +71,7 @@ try {
   <main class="dashboard-main dashboard-main-wide">
 
     <div class="mb-3">
-      <button type="button" class="btn-secondary btn-sm" onclick="window.history.length > 1 ? window.history.back() : (window.location.href='/warehouse/pages/dashboard.php')">
+      <button type="button" class="btn-secondary btn-sm" onclick="window.history.length > 1 ? window.history.back() : (window.location.href='<?= appUrl('/pages/dashboard.php') ?>')">
         <i class="fa-solid fa-arrow-left text-xs"></i>
         Quay lại
       </button>
@@ -161,7 +161,7 @@ try {
                         Đã lập: <?= htmlspecialchars($yc['DaCoPhieuXuat']) ?>
                       </span>
                     <?php elseif ($yc['TrangThaiYeuCau'] === 'Đã duyệt'): ?>
-                      <a href="/warehouse/pages/export/create.php?id=<?= urlencode($yc['MaPhieuYeuCau']) ?>" 
+                      <a href="<?= appUrl('/pages/export/create.php') ?>?id=<?= urlencode($yc['MaPhieuYeuCau']) ?>"
                          class="btn-primary btn-sm inline-flex items-center gap-1">
                         <i class="fa-solid fa-file-pen text-xs"></i>
                         Lập phiếu xuất kho

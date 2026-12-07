@@ -5,13 +5,13 @@ requireLogin();
 
 // Chỉ nhân viên kho được vào trang lập phiếu xuất.
 if (!isStaff()) {
-    header('Location: /warehouse/pages/dashboard.php');
+    header('Location: ' . appUrl('/pages/dashboard.php'));
     exit;
 }
 
 $user = getCurrentUser();
 $initials = getUserInitials($user['name']);
-$maKhoNhanVien = $user['warehouse_id'] ?? 'KTP01';
+$maKhoNhanVien = $user['warehouse_id'];
 
 $db = getDB();
 $flash_success = $_SESSION['flash_success'] ?? null;
@@ -22,7 +22,7 @@ $maPhieuYeuCau = trim($_GET['id'] ?? '');
 
 // Trang cần mã phiếu yêu cầu để biết phải lập phiếu cho yêu cầu nào.
 if (empty($maPhieuYeuCau)) {
-    header('Location: /warehouse/pages/export/requests.php');
+    header('Location: ' . appUrl('/pages/export/requests.php'));
     exit;
 }
 
@@ -39,7 +39,7 @@ $yeuCau = $stmtYc->fetch();
 
 if (!$yeuCau) {
     $_SESSION['flash_error'] = 'Không tìm thấy phiếu yêu cầu xuất kho hoặc bạn không có quyền truy cập kho này.';
-    header('Location: /warehouse/pages/export/requests.php');
+    header('Location: ' . appUrl('/pages/export/requests.php'));
     exit;
 }
 
@@ -47,19 +47,19 @@ if (!$yeuCau) {
 // Yêu cầu "Từ chối" hoặc "Chờ duyệt" hoặc đã lập phiếu tuyệt đối không được phép
 if ($yeuCau['TrangThaiYeuCau'] === 'Từ chối') {
     $_SESSION['flash_error'] = 'Yêu cầu xuất kho này đã bị TỪ CHỐI, tuyệt đối không được phép lập phiếu xuất kho!';
-    header('Location: /warehouse/pages/export/requests.php');
+    header('Location: ' . appUrl('/pages/export/requests.php'));
     exit;
 }
 
 if ($yeuCau['TrangThaiYeuCau'] !== 'Đã duyệt') {
     $_SESSION['flash_error'] = 'Yêu cầu xuất kho đang ở trạng thái "' . $yeuCau['TrangThaiYeuCau'] . '". Chỉ các yêu cầu có trạng thái "Đã duyệt" mới được phép lập phiếu xuất kho!';
-    header('Location: /warehouse/pages/export/requests.php');
+    header('Location: ' . appUrl('/pages/export/requests.php'));
     exit;
 }
 
 if (!empty($yeuCau['DaCoPhieuXuat'])) {
     $_SESSION['flash_error'] = 'Yêu cầu xuất kho này đã được lập phiếu xuất (' . $yeuCau['DaCoPhieuXuat'] . ') trước đó.';
-    header('Location: /warehouse/pages/export/requests.php');
+    header('Location: ' . appUrl('/pages/export/requests.php'));
     exit;
 }
 
@@ -101,19 +101,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // Kiểm tra chặt chẽ: chỉ trạng thái "Đã duyệt" và chưa lập phiếu mới được phép
         if ($yeuCau['TrangThaiYeuCau'] === 'Từ chối') {
             $_SESSION['flash_error'] = 'Yêu cầu xuất kho này đã bị TỪ CHỐI, tuyệt đối không được phép lập phiếu xuất kho!';
-            header('Location: /warehouse/pages/export/requests.php');
+            header('Location: ' . appUrl('/pages/export/requests.php'));
             exit;
         }
 
         if ($yeuCau['TrangThaiYeuCau'] !== 'Đã duyệt') {
             $_SESSION['flash_error'] = 'Chỉ các yêu cầu xuất kho có trạng thái "Đã duyệt" mới được phép lập phiếu!';
-            header('Location: /warehouse/pages/export/requests.php');
+            header('Location: ' . appUrl('/pages/export/requests.php'));
             exit;
         }
 
         if (!empty($yeuCau['DaCoPhieuXuat'])) {
             $_SESSION['flash_error'] = 'Yêu cầu xuất kho này đã được lập phiếu xuất trước đó.';
-            header('Location: /warehouse/pages/export/requests.php');
+            header('Location: ' . appUrl('/pages/export/requests.php'));
             exit;
         }
 
@@ -135,6 +135,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     SELECT MaLo, SoLuongTon, HanSuDung, NgayNhap 
                     FROM LOHANG 
                     WHERE MaKho = ? AND MaHangHoa = ? AND SoLuongTon > 0 
+                        AND HanSuDung >= CURDATE()
+                        AND EXISTS (SELECT 1 FROM warehouses w WHERE w.ma_kho = LOHANG.MaKho AND w.loai_kho IN ('thanh_pham', 'nguyen_lieu'))
                     ORDER BY HanSuDung ASC, NgayNhap ASC
                     FOR UPDATE
                 ");
@@ -170,8 +172,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // Nếu không đủ số lượng hàng hóa để xuất kho:
             if (!$isStillEnough) {
                 $db->rollBack();
-                $_SESSION['flash_error'] = 'Không đủ số lượng hàng hóa để xuất kho.';
-                header('Location: /warehouse/pages/export/create.php?id=' . urlencode($maPhieuYeuCau));
+                $_SESSION['flash_error'] = 'Không đủ số lượng hàng hóa còn hạn sử dụng để xuất kho.';
+                header('Location: ' . appUrl('/pages/export/create.php?id=') . urlencode($maPhieuYeuCau));
                 exit;
             }
 
@@ -181,7 +183,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $ngayLapHienTai = date('Y-m-d H:i:s');
             $ngayXuatHienTai = date('Y-m-d');
             $nguoiLap = $user['name'] . ' (' . $user['id'] . ')';
-            $loaiPhieu = 'Xuất kho bán hàng';
+            $loaiPhieu = !empty($yeuCau['MaKeHoachSanXuat']) ? 'Xuất kho nguyên liệu' : 'Xuất kho bán hàng';
             $trangThaiPhieu = 'Đã xuất';
 
             // 2. Lưu thông tin phiếu xuất kho
@@ -237,7 +239,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // 7 & 8: Thông báo thành công và hiển thị mã phiếu xuất kho vừa tạo
             $_SESSION['flash_success'] = "Lập phiếu xuất kho thành công! Mã phiếu xuất kho vừa được tạo: <strong>{$maPhieuMoi}</strong>";
             // Chuyển về danh sách bằng một yêu cầu mới để tránh gửi lại biểu mẫu khi tải lại trang.
-            header('Location: /warehouse/pages/export/requests.php');
+            header('Location: ' . appUrl('/pages/export/requests.php'));
             exit;
 
         } catch (Exception $e) {
@@ -245,7 +247,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $db->rollBack();
             }
             $_SESSION['flash_error'] = 'Lỗi hệ thống khi lưu phiếu xuất kho: ' . $e->getMessage();
-            header('Location: /warehouse/pages/export/create.php?id=' . urlencode($maPhieuYeuCau));
+            header('Location: ' . appUrl('/pages/export/create.php?id=') . urlencode($maPhieuYeuCau));
             exit;
         }
     }
@@ -259,7 +261,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   <title>Chi tiết yêu cầu & Lập phiếu xuất kho — Quản Lý Kho</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-  <link rel="stylesheet" href="/warehouse/assets/css/dashboard.css">
+  <link rel="stylesheet" href="<?= appUrl('/assets/css/dashboard.css') ?>">
 </head>
 <body>
 
@@ -272,7 +274,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <div id="main-wrap">
 
   <!-- Topbar -->
-  <?php renderTopbar([['label' => 'Yêu cầu xuất kho', 'url' => '/warehouse/pages/export/requests.php'], ['label' => 'Lập phiếu xuất']]); ?>
+  <?php renderTopbar([['label' => 'Yêu cầu xuất kho', 'url' => appUrl('/pages/export/requests.php')], ['label' => 'Lập phiếu xuất']]); ?>
 
   <!-- Main Content -->
   <main class="dashboard-main dashboard-main-wide">
@@ -294,7 +296,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </h3>
       </div>
       <div>
-        <a href="/warehouse/pages/export/requests.php" class="btn-secondary inline-flex items-center gap-1.5">
+        <a href="<?= appUrl('/pages/export/requests.php') ?>" class="btn-secondary inline-flex items-center gap-1.5">
           <i class="fa-solid fa-arrow-left text-xs"></i>
           Quay lại danh sách
         </a>
@@ -566,7 +568,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       <button type="button" class="btn-secondary" onclick="closeConfirmExportModal()">
         Hủy
       </button>
-      <form method="POST" action="/warehouse/pages/export/create.php?id=<?= urlencode($maPhieuYeuCau) ?>" class="inline-block m-0">
+      <form method="POST" action="<?= appUrl('/pages/export/create.php') ?>?id=<?= urlencode($maPhieuYeuCau) ?>" class="inline-block m-0">
         <input type="hidden" name="action" value="confirm_export">
         <button type="submit" class="btn-primary">
           <i class="fa-solid fa-check text-xs mr-1"></i>
@@ -601,7 +603,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     <div class="modal-box-footer">
       <button type="button" class="btn-secondary" onclick="closeCancelModal()">Đóng</button>
-      <a href="/warehouse/pages/export/requests.php" class="btn-primary" style="background: #1F2937; border-color: #1F2937;">
+      <a href="<?= appUrl('/pages/export/requests.php') ?>" class="btn-primary" style="background: #1F2937; border-color: #1F2937;">
         <i class="fa-solid fa-check text-xs mr-1"></i>
         Xác nhận hủy
       </a>

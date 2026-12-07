@@ -3,7 +3,7 @@
  * Render thanh menu nằm ngang phía trên (Topbar) dùng chung cho toàn hệ thống
  * Bố cục basic giống mẫu: Logo Kho hàng + Tên đơn vị | Thanh tìm kiếm | Nút thông báo | Logo nhân viên (NV)
  */
-function renderTopbar($breadcrumbs = [], $branchLabel = null, $searchPlaceholder = 'Tìm kiếm...') {
+function renderTopbar($breadcrumbs = [], $branchLabel = null) {
     // Lấy thông tin người đang đăng nhập để chuẩn bị tên, kho và thông báo trên thanh đầu trang.
     $user = getCurrentUser();
     if (!$user) return;
@@ -16,9 +16,11 @@ function renderTopbar($breadcrumbs = [], $branchLabel = null, $searchPlaceholder
     try {
         $db = getDB();
         $notifStmt = $db->prepare("
-            SELECT * FROM notifications
-            WHERE recipient_role = ? OR recipient_id = ?
-            ORDER BY created_at DESC LIMIT 5
+            SELECT ma_thong_bao AS id, vai_tro_nhan AS recipient_role, ma_nguoi_nhan AS recipient_id,
+               ma_su_co AS incident_id, tieu_de AS title, noi_dung AS message, da_doc AS is_read, ngay_tao AS created_at
+        FROM notifications
+            WHERE (vai_tro_nhan = ? AND ma_nguoi_nhan IS NULL) OR ma_nguoi_nhan = ?
+            ORDER BY ngay_tao DESC LIMIT 5
         ");
         $notifStmt->execute([$user['role'], $user['id']]);
         $notifications = $notifStmt->fetchAll();
@@ -32,7 +34,7 @@ function renderTopbar($breadcrumbs = [], $branchLabel = null, $searchPlaceholder
       </button>
 
       <!-- Logo & Tên kho/đơn vị giống mẫu -->
-      <a href="/warehouse/pages/dashboard.php" class="topbar-logo" style="text-decoration: none;">
+      <a href="<?= appUrl('/pages/dashboard.php') ?>" class="topbar-logo" style="text-decoration: none;">
         <span class="topbar-logo-mark">▦</span>
         <span>Kho hàng</span>
       </a>
@@ -59,7 +61,6 @@ function renderTopbar($breadcrumbs = [], $branchLabel = null, $searchPlaceholder
           id="topbarSearchInput"
           class="topbar-search-input"
           aria-label="Tìm kiếm"
-          <?php if ($searchPlaceholder !== ''): ?>placeholder="<?= htmlspecialchars($searchPlaceholder) ?>"<?php endif; ?>
           autocomplete="off"
         />
       </div>
@@ -84,10 +85,23 @@ function renderTopbar($breadcrumbs = [], $branchLabel = null, $searchPlaceholder
               <p class="text-sm text-slate-500 py-4 text-center">Không có thông báo mới</p>
             <?php else: ?>
               <div class="space-y-2.5 max-h-72 overflow-y-auto">
-                <?php foreach ($notifications as $n): ?>
+                <?php foreach ($notifications as $n):
+                    $incidentPage = match ($user['role']) {
+                        'staff' => 'report.php',
+                        'manager' => 'handle.php',
+                        default => null,
+                    };
+                    $incidentLink = $incidentPage && !empty($n['incident_id'])
+                        ? appUrl('/pages/incidents/') . $incidentPage . '?id=' . rawurlencode($n['incident_id'])
+                        : null;
+                ?>
                   <div class="p-3 bg-slate-50 border border-slate-100 rounded">
                     <div class="flex items-center justify-between gap-2">
-                      <p class="text-sm font-bold text-[#1E293B]"><?= htmlspecialchars($n['title']) ?></p>
+                      <?php if ($incidentLink): ?>
+                        <a class="text-sm font-bold text-blue-700 hover:underline" href="<?= htmlspecialchars($incidentLink) ?>"><?= htmlspecialchars($n['title']) ?></a>
+                      <?php else: ?>
+                        <p class="text-sm font-bold text-[#1E293B]"><?= htmlspecialchars($n['title']) ?></p>
+                      <?php endif; ?>
                       <span class="text-xs text-slate-400 whitespace-nowrap"><?= date('H:i d/m', strtotime($n['created_at'])) ?></span>
                     </div>
                     <p class="text-[13.5px] leading-relaxed text-slate-600 mt-1"><?= htmlspecialchars($n['message']) ?></p>
@@ -122,7 +136,7 @@ function renderTopbar($breadcrumbs = [], $branchLabel = null, $searchPlaceholder
               </div>
             </div>
             <div class="user-drop-body">
-              <a href="/warehouse/auth/logout.php" class="user-drop-logout">
+              <a href="<?= appUrl('/auth/logout.php') ?>" class="user-drop-logout">
                 <i class="fa-solid fa-arrow-right-from-bracket text-xs w-4 text-center"></i>
                 <span>Đăng xuất</span>
               </a>

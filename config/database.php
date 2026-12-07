@@ -1,7 +1,7 @@
 <?php
 date_default_timezone_set('Asia/Ho_Chi_Minh');
 
-// Các hằng số lưu thông tin để PHP kết nối đến MySQL qua PDO.
+// Điền máy chủ, cổng, tên database, tài khoản và mật khẩu MySQL do hosting cấp.
 define('DB_HOST', '127.0.0.1');
 define('DB_PORT', 3307);
 define('DB_NAME', 'warehouse_db');

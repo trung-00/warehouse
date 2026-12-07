@@ -6,7 +6,7 @@ requireManager();
 
 $user = getCurrentUser();
 $activePage = 'goods';
-$url = '/warehouse/pages/goods/manage_goods.php';
+$url = appUrl('/pages/goods/manage_goods.php');
 // Đổi các ký tự đặc biệt để dữ liệu đưa vào HTML hiển thị đúng dưới dạng chữ.
 $escape = static fn ($value) => htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
 $goodsUrl = static fn ($params) => $url . '?' . http_build_query($params);
@@ -32,12 +32,12 @@ $statusFilter = goodsRequestValue($_GET, 'active');
 
 try {
     $db = getDB();
-    $warehouses = array_column($db->query('SELECT w.id, w.name, w.type FROM warehouses w INNER JOIN kho k ON k.MaKho = w.id ORDER BY w.id')->fetchAll(), null, 'id');
+    $warehouses = array_column($db->query('SELECT w.ma_kho AS id, w.ten_kho AS name, w.loai_kho AS type FROM warehouses w INNER JOIN KHO k ON k.MaKho = w.ma_kho ORDER BY w.ma_kho')->fetchAll(), null, 'id');
     $sql = 'SELECT h.MaHangHoa AS code, h.TenHangHoa AS name, h.LoaiHang AS type_name, h.DonViTinh AS unit,
         h.DungTich AS capacity, h.DangKinhDoanh AS active, t.MaKho AS warehouse, COALESCE(t.SoLuongTon, 0) AS stock,
         COALESCE(t.NgaySanXuatDanhMuc, l.NgaySanXuat) AS made, COALESCE(t.HanSuDungDanhMuc, l.HanSuDung) AS expiry
-        FROM hanghoa h LEFT JOIN tonkho t ON t.MaHangHoa = h.MaHangHoa
-        LEFT JOIN lohang l ON l.MaLo = (SELECT ll.MaLo FROM lohang ll
+        FROM HANGHOA h LEFT JOIN TONKHO t ON t.MaHangHoa = h.MaHangHoa
+        LEFT JOIN LOHANG l ON l.MaLo = (SELECT ll.MaLo FROM LOHANG ll
             WHERE ll.MaHangHoa = t.MaHangHoa AND ll.MaKho = t.MaKho
             ORDER BY (ll.SoLuongTon > 0) DESC, ll.HanSuDung, ll.MaLo LIMIT 1)';
     // Với chế độ danh sách, lấy dữ liệu rồi lọc theo các tiêu chí đã chọn.
@@ -84,7 +84,7 @@ try {
             }
             $_SESSION['goods_notice'] = 'Đã xóa hàng hóa.';
         } elseif ($mode === 'view' && $action === 'stop') {
-            $stmt = $db->prepare('UPDATE hanghoa SET DangKinhDoanh = 0 WHERE MaHangHoa = ?');
+            $stmt = $db->prepare('UPDATE HANGHOA SET DangKinhDoanh = 0 WHERE MaHangHoa = ?');
             $stmt->execute([$code]);
             $_SESSION['goods_notice'] = 'Đã chuyển hàng hóa sang Ngừng kinh doanh.';
         } else {
@@ -111,20 +111,20 @@ $inputClass = 'w-full rounded-md border border-slate-300 bg-white px-3 py-2 text
   <title><?= $escape($title) ?> — Quản Lý Kho</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-  <link rel="stylesheet" href="/warehouse/assets/css/dashboard.css">
+  <link rel="stylesheet" href="<?= appUrl('/assets/css/dashboard.css') ?>">
 </head>
 <body>
 <?php require __DIR__ . '/../../includes/sidebar.php'; ?>
 <div id="overlay" onclick="closeSidebar()"></div>
 <div id="main-wrap">
-  <?php renderTopbar($mode === 'list' ? [['label' => $title]] : [['label' => 'Quản lý hàng hóa', 'url' => $url], ['label' => $title]], null, ''); ?>
+  <?php renderTopbar($mode === 'list' ? [['label' => $title]] : [['label' => 'Quản lý hàng hóa', 'url' => $url], ['label' => $title]]); ?>
   <main class="dashboard-main dashboard-main-wide">
     <h1 class="dash-section-title"><?= $escape($title) ?></h1>
     <?php if ($error): ?><p role="alert" class="mb-4 rounded bg-red-50 p-3 text-sm text-red-700"><?= $escape($error) ?></p><?php endif; ?>
     <?php if ($notice): ?><p role="status" class="mb-4 rounded bg-green-50 p-3 text-sm text-green-700"><?= $escape($notice) ?></p><?php endif; ?>
     <?php if ($mode === 'list'): ?>
       <section class="table-card">
-        <form method="get" class="flex flex-wrap items-end gap-3 border-b border-slate-200 p-4">
+        <form method="get" class="flex flex-wrap items-end gap-3 border-b border-slate-200 p-4" data-auto-filter>
           <label class="min-w-[180px] flex-1 text-sm font-semibold">Mã hoặc tên hàng hóa
             <input class="<?= $inputClass ?>" name="q" type="search" value="<?= $escape($q) ?>">
           </label>
@@ -146,7 +146,6 @@ $inputClass = 'w-full rounded-md border border-slate-300 bg-white px-3 py-2 text
               <?php foreach ($states as $key => $label): ?><option value="<?= $key ?>"<?= (string)$key === $statusFilter ? ' selected' : '' ?>><?= $label ?></option><?php endforeach; ?>
             </select>
           </label>
-          <button class="btn-secondary">Tìm kiếm</button>
           <a class="btn-primary" href="<?= $escape($goodsUrl(['mode' => 'add'])) ?>"><i class="fa-solid fa-plus" aria-hidden="true"></i> Thêm</a>
         </form>
         <div class="overflow-x-auto">
@@ -176,7 +175,7 @@ $inputClass = 'w-full rounded-md border border-slate-300 bg-white px-3 py-2 text
       <form method="post" class="table-card" id="goodsForm">
         <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
         <div class="grid gap-4 p-4 md:grid-cols-2">
-          <?php if ($code !== ''): ?><label class="text-sm font-semibold">Mã hàng hóa<input class="<?= $inputClass ?>" value="<?= $escape($code) ?>" readonly></label><?php endif; ?>
+          <?php if ($code !== ''): ?><div class="text-sm"><span class="block text-slate-600">Mã hàng hóa</span><?= $escape($code) ?></div><?php endif; ?>
           <?php foreach (['name' => 'Tên hàng hóa', 'type' => 'Loại hàng hóa', 'warehouse' => 'Kho', 'capacity' => 'Dung tích', 'unit' => 'Đơn vị tính', 'made' => 'Ngày sản xuất', 'expiry' => 'Hạn sử dụng', 'active' => 'Trạng thái'] as $key => $label): ?>
             <label class="text-sm font-semibold" for="goods-<?= $key ?>"><?= $label ?>
             <?php if (in_array($key, ['type', 'warehouse', 'active'], true)): ?>

@@ -6,16 +6,48 @@ if (session_status() === PHP_SESSION_NONE) {
 }
 
 require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../config/app.php';
 
-// Phiên có user_id khi người dùng đã đăng nhập thành công.
+const STOCKTAKING_WAREHOUSE_LABEL = 'Toàn bộ kho';
+
+// Kiểm tra lại quyền và trạng thái mỗi request để các phiên cũ không giữ quyền đã bị thay đổi.
 function isLoggedIn() {
-    return isset($_SESSION['user_id']);
+    static $checkedId = null;
+    $id = $_SESSION['user_id'] ?? null;
+    if ($id === null) {
+        return false;
+    }
+    if ($checkedId === $id) {
+        return true;
+    }
+    $stmt = getDB()->prepare("
+        SELECT u.ten_nhan_vien AS full_name, u.ten_dang_nhap AS username, u.vai_tro AS role,
+               u.ma_kho AS warehouse_id, w.ten_kho AS warehouse_name
+        FROM users AS u
+        LEFT JOIN warehouses AS w ON w.ma_kho = u.ma_kho
+        WHERE u.ma_tai_khoan = ? AND u.dang_hoat_dong = 1 AND u.vai_tro <> 'purchaser'
+    ");
+    $stmt->execute([$id]);
+    $account = $stmt->fetch();
+    if (!$account) {
+        $_SESSION = [];
+        return false;
+    }
+    $_SESSION['user_name'] = $account['full_name'];
+    $_SESSION['username'] = $account['username'];
+    $_SESSION['user_role'] = $account['role'];
+    $_SESSION['warehouse_id'] = $account['role'] === 'stocktaking' ? null : $account['warehouse_id'];
+    $_SESSION['warehouse_name'] = $account['role'] === 'stocktaking'
+        ? STOCKTAKING_WAREHOUSE_LABEL
+        : ($account['warehouse_name'] ?? 'Toàn hệ thống');
+    $checkedId = $id;
+    return true;
 }
 
 // Bảo vệ các trang cần đăng nhập bằng cách chuyển khách về trang đăng nhập.
 function requireLogin() {
     if (!isLoggedIn()) {
-        header('Location: /warehouse/auth/login.php');
+        header('Location: ' . appUrl('/auth/login.php'));
         exit;
     }
 }
@@ -26,26 +58,6 @@ function getCurrentUser() {
         return null;
     }
     
-    // Nếu chưa có tên kho trong session, truy vấn tự động
-    if (!isset($_SESSION['warehouse_name']) || empty($_SESSION['warehouse_name'])) {
-        try {
-            $db = getDB();
-            $stmt = $db->prepare("
-                SELECT u.*, w.name AS warehouse_name 
-                FROM users u 
-                LEFT JOIN warehouses w ON u.warehouse_id = w.id 
-                WHERE u.id = ?
-            ");
-            $stmt->execute([$_SESSION['user_id']]);
-            $u = $stmt->fetch();
-            if ($u) {
-                $_SESSION['warehouse_name'] = $u['warehouse_name'] ?? 'Toàn hệ thống';
-            }
-        } catch (Exception $e) {
-            $_SESSION['warehouse_name'] = 'Toàn hệ thống';
-        }
-    }
-
     return [
         'id'             => $_SESSION['user_id']          ?? null,
         'name'           => $_SESSION['user_name']        ?? '',
@@ -65,8 +77,8 @@ function getRoleLabel($role) {
         'director'    => 'Ban Giám Đốc',
         'stocktaking' => 'Bộ phận kiểm kê',
         'planner'     => 'Bộ phận lập kế hoạch',
-        'purchaser'   => 'Bộ phận mua hàng',
         'inspector'   => 'Bộ phận kiểm định',
+        'production'  => 'Xưởng sản xuất',
     ];
     return $labels[$role] ?? $role;
 }
@@ -80,8 +92,8 @@ function getRoleBadgeClass($role) {
         'director'    => 'badge-role-director',
         'stocktaking' => 'badge-role-stocktaking',
         'planner'     => 'badge-role-manager',
-        'purchaser'   => 'badge-role-manager',
         'inspector'   => 'badge-role-manager',
+        'production'  => 'badge-role-staff',
     ];
     return $classes[$role] ?? 'badge-role-staff';
 }
@@ -91,19 +103,19 @@ function isPlanner() {
     return isset($_SESSION['user_role']) && $_SESSION['user_role'] === 'planner';
 }
 
-function isPurchaser() {
-    return ($_SESSION['user_role'] ?? '') === 'purchaser';
-}
-
 function isInspector() {
     return ($_SESSION['user_role'] ?? '') === 'inspector';
 }
 
+function isProduction() {
+    return ($_SESSION['user_role'] ?? '') === 'production';
+}
+
 // Chọn trang sau đăng nhập dựa trên vai trò của tài khoản.
 function loginDestination() {
-    if (isInspector()) return '/warehouse/pages/inspection/inspection_reports.php';
-    if (isPurchaser()) return '/warehouse/pages/purchasing/review_orders.php';
-    return '/warehouse/pages/dashboard.php';
+    if (isInspector()) return appUrl('/pages/inspection/inspection_reports.php');
+    if (isProduction()) return appUrl('/pages/production/inbound_requests.php');
+    return appUrl('/pages/dashboard.php');
 }
 
 function isStaff() {
@@ -130,7 +142,7 @@ function isStocktaking() {
 function requireStocktaking() {
     requireLogin();
     if (!isStocktaking()) {
-        header('Location: /warehouse/pages/dashboard.php');
+        header('Location: ' . appUrl('/pages/dashboard.php'));
         exit;
     }
 }
@@ -138,7 +150,7 @@ function requireStocktaking() {
 function requireDirector() {
     requireLogin();
     if (!isDirector()) {
-        header('Location: /warehouse/pages/dashboard.php');
+        header('Location: ' . appUrl('/pages/dashboard.php'));
         exit;
     }
 }
@@ -146,7 +158,7 @@ function requireDirector() {
 function requireStaff() {
     requireLogin();
     if (!isStaff()) {
-        header('Location: /warehouse/pages/dashboard.php');
+        header('Location: ' . appUrl('/pages/dashboard.php'));
         exit;
     }
 }
@@ -154,7 +166,7 @@ function requireStaff() {
 function requireManager() {
     requireLogin();
     if (!isManager()) {
-        header('Location: /warehouse/pages/dashboard.php');
+        header('Location: ' . appUrl('/pages/dashboard.php'));
         exit;
     }
 }
@@ -162,39 +174,9 @@ function requireManager() {
 function requireAdmin() {
     requireLogin();
     if (!isAdmin()) {
-        header('Location: /warehouse/pages/dashboard.php');
+        header('Location: ' . appUrl('/pages/dashboard.php'));
         exit;
     }
-}
-
-/**
- * Trả về danh sách hướng xử lý theo Tên sự cố
- * - Rò rỉ nước: Chuyển vào kho thành phẩm lỗi, Tiêu hủy
- * - Móp méo: Chuyển vào kho thành phẩm lỗi, Tiêu hủy
- * - Gần hết hạn: Ưu tiên xuất kho, Bán giảm giá, Bán thanh lý cho đơn vị khác
- * - Hết hạn: Lập phiếu tiêu hủy, Bán cho đơn vị khác (nếu là nước lọc)
- */
-function getIncidentSolutions($incidentName) {
-    $solutionsMap = [
-        'Rò rỉ nước' => [
-            'Chuyển vào kho thành phẩm lỗi',
-            'Tiêu hủy'
-        ],
-        'Móp méo' => [
-            'Chuyển vào kho thành phẩm lỗi',
-            'Tiêu hủy'
-        ],
-        'Gần hết hạn' => [
-            'Ưu tiên xuất kho',
-            'Bán giảm giá',
-            'Bán thanh lý cho đơn vị khác'
-        ],
-        'Hết hạn' => [
-            'Lập phiếu tiêu hủy',
-            'Bán cho đơn vị khác (nếu là nước lọc)'
-        ]
-    ];
-    return $solutionsMap[$incidentName] ?? [];
 }
 
 /**
@@ -221,11 +203,11 @@ function renderStatusBadge($status) {
 /**
  * Gửi thông báo hệ thống
  */
-function addNotification($recipientRole, $recipientId, $incidentId, $title, $message) {
+function addNotification($recipientRole, $recipientId, $incidentId, $title, $message, ?PDO $db = null) {
     try {
-        $db = getDB();
+        $db ??= getDB();
         $stmt = $db->prepare("
-            INSERT INTO notifications (recipient_role, recipient_id, incident_id, title, message)
+            INSERT INTO notifications (vai_tro_nhan, ma_nguoi_nhan, ma_su_co, tieu_de, noi_dung)
             VALUES (?, ?, ?, ?, ?)
         ");
         $stmt->execute([$recipientRole, $recipientId, $incidentId, $title, $message]);
@@ -245,13 +227,13 @@ function getUnreadNotificationCount($role, $userId = null) {
         if ($userId) {
             $stmt = $db->prepare("
                 SELECT COUNT(*) FROM notifications 
-                WHERE (recipient_role = ? OR recipient_id = ?) AND is_read = 0
+                WHERE ((vai_tro_nhan = ? AND ma_nguoi_nhan IS NULL) OR ma_nguoi_nhan = ?) AND da_doc = 0
             ");
             $stmt->execute([$role, $userId]);
         } else {
             $stmt = $db->prepare("
                 SELECT COUNT(*) FROM notifications 
-                WHERE recipient_role = ? AND is_read = 0
+                WHERE vai_tro_nhan = ? AND ma_nguoi_nhan IS NULL AND da_doc = 0
             ");
             $stmt->execute([$role]);
         }

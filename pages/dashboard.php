@@ -4,11 +4,6 @@ require_once __DIR__ . '/../includes/dashboard_data.php';
 // Yêu cầu đăng nhập trước khi đọc dữ liệu trang tổng quan.
 requireLogin();
 $user = getCurrentUser();
-$initials = getUserInitials($user['name']);
-$unreadCount = getUnreadNotificationCount($user['role'], $user['id']);
-
-// Lấy danh sách thông báo mới nhất cho user
-$notifications = [];
 $cards = [
     'low_stock'           => [],
     'over_stock'          => [],
@@ -19,23 +14,15 @@ $cards = [
 $asOfTime = date('H:i');
 $managedWarehouses = [];
 
-// Nạp thông báo và dữ liệu cho các thẻ thống kê theo phạm vi tài khoản.
+// Nạp dữ liệu cho các thẻ thống kê theo phạm vi tài khoản.
 try {
     $db = getDB();
-    $notifStmt = $db->prepare("
-        SELECT * FROM notifications 
-        WHERE recipient_role = ? OR recipient_id = ?
-        ORDER BY created_at DESC LIMIT 5
-    ");
-    $notifStmt->execute([$user['role'], $user['id']]);
-    $notifications = $notifStmt->fetchAll();
-
     $cards = getAllDashboardCards($db, $user);
     if ($user['role'] === 'manager') {
         $managedWarehouses = getManagedWarehousesList($db);
     }
 } catch (Exception $e) {
-    $notifications = [];
+    error_log($e->getMessage());
 }
 ?>
 <!DOCTYPE html>
@@ -46,7 +33,7 @@ try {
   <title>Trang chủ — Quản Lý Kho</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-  <link rel="stylesheet" href="/warehouse/assets/css/dashboard.css">
+  <link rel="stylesheet" href="<?= appUrl('/assets/css/dashboard.css') ?>">
 </head>
 <body>
 
@@ -473,7 +460,7 @@ try {
     if (sel) sel.disabled = true;
 
     try {
-      const url = '/warehouse/api/dashboard_cards.php?card=all&warehouse_id=' + encodeURIComponent(warehouseId);
+      const url = <?= json_encode(appUrl('/api/dashboard_cards.php?card=all&warehouse_id=')) ?> + encodeURIComponent(warehouseId);
       const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
       const data = await res.json();
       if (!res.ok || !data.success || !data.cards) {
@@ -506,7 +493,7 @@ try {
 
     try {
       const warehouseId = getSelectedWarehouseId();
-      const url = '/warehouse/api/dashboard_cards.php?card=' + encodeURIComponent(cardKey)
+      const url = <?= json_encode(appUrl('/api/dashboard_cards.php?card=')) ?> + encodeURIComponent(cardKey)
         + '&warehouse_id=' + encodeURIComponent(warehouseId);
       const res = await fetch(url, {
         headers: { 'Accept': 'application/json' }

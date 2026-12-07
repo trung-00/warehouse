@@ -5,6 +5,7 @@
 // Nạp kết nối MySQL và các hàm khởi tạo bảng cho chức năng xuất kho.
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/init_export_db.php';
+require_once __DIR__ . '/warehouse_codes.php';
 
 // Tự động kiểm tra tạo bảng nếu cần
 checkAndInitExportTables();
@@ -36,6 +37,8 @@ function getSuggestedBatchesFEFO($maKho, $maHangHoa, $soLuongYeuCau) {
         JOIN KHO k ON l.MaKho = k.MaKho
         LEFT JOIN KELUUTRU ke ON l.MaKe = ke.MaKe
         WHERE l.MaKho = ? AND l.MaHangHoa = ? AND l.SoLuongTon > 0
+            AND l.HanSuDung >= CURDATE()
+            AND EXISTS (SELECT 1 FROM warehouses w WHERE w.ma_kho = l.MaKho AND w.loai_kho IN ('thanh_pham', 'nguyen_lieu'))
         ORDER BY l.HanSuDung ASC, l.NgayNhap ASC
     ");
     $stmt->execute([$maKho, $maHangHoa]);
@@ -72,12 +75,10 @@ function getSuggestedBatchesFEFO($maKho, $maHangHoa, $soLuongYeuCau) {
 // Sinh mã phiếu xuất kho để dùng khi lập phiếu.
 function generateMaPhieuXuatKho() {
     $db = getDB();
-    $stmt = $db->query("SELECT MaPhieu FROM PHIEUXUATKHO WHERE MaPhieu LIKE 'PXK%' ORDER BY MaPhieu DESC LIMIT 1");
-    $lastId = $stmt->fetchColumn();
-    $nextNum = 1;
-    if ($lastId && preg_match('/PXK(\d+)/', $lastId, $matches)) {
-        $nextNum = (int)$matches[1] + 1;
-    }
-    return 'PXK' . str_pad($nextNum, 3, '0', STR_PAD_LEFT);
+    $stmt = $db->query("
+        SELECT COALESCE(MAX(CAST(SUBSTRING(MaPhieu, 4) AS UNSIGNED)), 0)
+        FROM PHIEUXUATKHO WHERE MaPhieu REGEXP '^PXK[0-9]+$'
+    ");
+    return warehouseNumberedCode('PXK', (int)$stmt->fetchColumn() + 1);
 }
 

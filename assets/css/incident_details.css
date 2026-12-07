@@ -1,0 +1,72 @@
+.incident-detail-page .dash-section-title,
+.incident-detail-page .status-badge {
+  font-weight: 400;
+}
+
+.incident-detail-heading {
+  margin: 0 0 8px;
+  color: var(--bd-text);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.incident-detail-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  margin: 0;
+  border: 1px solid var(--bd-border);
+  border-radius: 8px;
+  background: var(--bd-border);
+  overflow: hidden;
+}
+
+.incident-detail-cell {
+  min-width: 0;
+  padding: 10px 14px;
+  background: var(--bd-surface);
+}
+
+.incident-detail-cell dt {
+  color: var(--bd-text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.incident-detail-cell dd {
+  margin: 3px 0 0;
+  color: var(--bd-text);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.incident-detail-cell .incident-detail-danger {
+  color: var(--bd-danger);
+}
+
+.incident-detail-grid--stock > :only-child {
+  grid-column: 1 / -1;
+}
+
+/* Nội dung dài chiếm cả hàng và giữ các dòng người dùng đã nhập. */
+.incident-detail-cell--text {
+  grid-column: 1 / -1;
+}
+
+.incident-detail-cell--text dd {
+  white-space: pre-wrap;
+}
+
+@media (min-width: 640px) {
+  .incident-detail-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1024px) {
+  .incident-detail-grid:not(.incident-detail-grid--stock) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

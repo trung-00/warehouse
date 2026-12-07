@@ -1,984 +1,362 @@
 <?php
-// Trang của bộ phận kiểm kê, dùng để chọn kế hoạch và lập biên bản kiểm kê.
 require_once __DIR__ . '/../../includes/auth.php';
-requireLogin();
-
-// Phân quyền: Chỉ tài khoản thuộc Bộ phận kiểm kê được truy cập chức năng
-if (!isStocktaking()) {
-    header('Location: /warehouse/pages/dashboard.php');
-    exit;
-}
+require_once __DIR__ . '/../../includes/inventory_create.php';
+require_once __DIR__ . '/../../includes/request_date_range.php';
+requireStocktaking();
 
 $user = getCurrentUser();
-$initials = mb_strtoupper(mb_substr($user['name'] ?: 'KK', 0, 1));
-$unreadCount = 0;
 $db = getDB();
+$activePage = 'inventory-create';
+$title = 'Lập biên bản kiểm kê';
+$path = appUrl('/pages/inventory/create.php');
+$escape = static fn ($value) => htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+$text = static fn ($value) => is_string($value) ? trim($value) : '';
+$number = static fn ($value) => number_format((int)$value, 0, ',', '.');
+$plannedDate = static fn ($value) => $value
+    ? date(str_ends_with($value, ' 00:00:00') ? 'd/m/Y' : 'd/m/Y H:i', strtotime($value))
+    : 'Chưa lên lịch';
+$search = mb_substr($text($_GET['q'] ?? null), 0, 120);
+[$from, $to, $dateError] = requestDateRange($_GET);
+$kind = $text($_GET['loai_kho'] ?? null);
+$types = ['thanh_pham' => 'Kho thành phẩm', 'nguyen_lieu' => 'Kho nguyên liệu', 'loi' => 'Kho thành phẩm lỗi'];
+$kind = isset($types[$kind]) ? $kind : '';
+$requestedPage = filter_var($_GET['page'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 1;
+$filters = array_filter(['q' => $search, 'loai_kho' => $kind, 'from' => $from, 'to' => $to], static fn ($value) => $value !== '');
+$url = static fn (array $params) => $path . ($params ? '?' . http_build_query($params) : '');
+$pageUrl = static fn ($page) => $url($filters + ($page > 1 ? ['page' => $page] : []));
+$listUrl = $pageUrl($requestedPage);
+$isPost = $_SERVER['REQUEST_METHOD'] === 'POST';
+$code = mb_substr($text(($isPost ? $_POST : $_GET)['plan_id'] ?? null), 0, 30);
+$formUrl = $url(['plan_id' => $code] + $filters + ($requestedPage > 1 ? ['page' => $requestedPage] : []));
+$csrf = $_SESSION['inventory_create_csrf'] ??= bin2hex(random_bytes(32));
+$notice = $_SESSION['inventory_create_notice'] ?? '';
+unset($_SESSION['inventory_create_notice']);
 
-// Khởi tạo CSRF token
-if (empty($_SESSION['csrf_token'])) {
-    $_SESSION['csrf_token'] = bin2hex(random_bytes(16));
+$error = '';
+$plan = $snapshot = null;
+$items = $quantities = $invalidLots = [];
+$note = '';
+$showForm = false;
+
+if ($isPost) {
+    $quantities = is_array($_POST['qty'] ?? null) ? $_POST['qty'] : [];
+    $note = $text($_POST['ghi_chu'] ?? null);
+    try {
+        if (!hash_equals($csrf, $text($_POST['csrf_token'] ?? null))) {
+            http_response_code(403);
+            throw new DomainException('Phiên thao tác đã hết hạn. Vui lòng mở lại kế hoạch.');
+        }
+        if ($text($_POST['action'] ?? null) !== 'submit_audit') {
+            throw new DomainException('Thao tác lập biên bản không hợp lệ.');
+        }
+        $snapshot = $_SESSION['inventory_count_snapshots'][$code] ?? null;
+        if (!$snapshot || $snapshot['user'] !== $user['id']
+            || !hash_equals($snapshot['token'], $text($_POST['snapshot_token'] ?? null))) {
+            throw new DomainException('Vui lòng mở lại kế hoạch để chốt số tồn trước khi lập biên bản.');
+        }
+        if (mb_strlen($note) > 2000) throw new DomainException('Ghi chú phải có tối đa 2.000 ký tự.');
+        foreach ($snapshot['lots'] as $lot => $stock) {
+            if (inventoryActualQuantity($quantities[$lot] ?? null) === null) $invalidLots[] = $lot;
+        }
+        if ($invalidLots) throw new DomainException('Vui lòng nhập số nguyên không âm hợp lệ cho các lô được đánh dấu.');
+
+        $report = createInventoryReport($db, $user, $code, $snapshot, $quantities, $note);
+        unset($_SESSION['inventory_count_snapshots'][$code]);
+        $next = $report['has_discrepancy']
+            ? 'Đã gửi quản lý kho giải trình chênh lệch.'
+            : 'Số lượng khớp tồn. Biên bản đang chờ Ban giám đốc phê duyệt.';
+        $_SESSION['inventory_create_notice'] = "Đã lập biên bản kiểm kê {$report['code']}. {$next}";
+        header('Location: ' . $listUrl, true, 303);
+        exit;
+    } catch (DomainException $exception) {
+        if (http_response_code() < 400) http_response_code(422);
+        $error = $exception->getMessage();
+    } catch (Throwable $exception) {
+        error_log($exception->getMessage());
+        http_response_code(500);
+        $error = 'Không thể lưu biên bản kiểm kê. Vui lòng thử lại.';
+    }
 }
 
-$flash_success = $_SESSION['flash_success'] ?? null;
-$flash_error   = $_SESSION['flash_error'] ?? null;
-unset($_SESSION['flash_success'], $_SESSION['flash_error']);
-
-// -------------------------------------------------------------------------
-// XỬ LÝ POST: XÁC NHẬN LẬP BIÊN BẢN KIỂM KÊ
-// -------------------------------------------------------------------------
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action = $_POST['action'] ?? '';
-
-    if ($action === 'submit_audit') {
-        // So sánh mã từ form với mã lưu trong phiên để xác nhận yêu cầu đến từ biểu mẫu kiểm kê.
-        $csrfToken = $_POST['csrf_token'] ?? '';
-        if ($csrfToken !== $_SESSION['csrf_token']) {
-            $_SESSION['flash_error'] = 'Phiên làm việc đã hết hạn hoặc không hợp lệ. Vui lòng thử lại.';
-            header('Location: /warehouse/pages/inventory/create.php');
-            exit;
-        }
-
-        $planId = trim($_POST['plan_id'] ?? '');
-        $note   = trim($_POST['ghi_chu'] ?? '');
-        $qtys   = $_POST['qty'] ?? [];
-
-        if (empty($planId)) {
-            $_SESSION['flash_error'] = 'Mã kế hoạch kiểm kê không hợp lệ.';
-            header('Location: /warehouse/pages/inventory/create.php');
-            exit;
-        }
-
+if ($code !== '') {
+    $plan = inventoryPlan($db, $code);
+    if (!$plan) {
+        if (http_response_code() < 400) http_response_code(404);
+        $error = $error ?: 'Không tìm thấy kế hoạch kiểm kê.';
+    } elseif ($plan['TrangThai'] !== 'Chờ thực hiện') {
+        $error = $error ?: 'Kế hoạch đã được lập biên bản.';
+    } else {
+        $items = inventoryPlanItems($db, $plan);
         try {
-            // Gom việc ghi biên bản, các dòng kiểm kê và trạng thái kế hoạch thành một giao dịch.
-            $db->beginTransaction();
-
-            // 1. Kiểm tra kế hoạch kiểm kê và khóa dòng (chống trùng lặp)
-            $stmtPlan = $db->prepare("
-                SELECT k.*, w.name AS TenKho
-                FROM KEHOACH_KIEMKE k
-                JOIN warehouses w ON k.MaKho = w.id
-                WHERE k.MaKeHoachKiemKe = ?
-                FOR UPDATE
-            ");
-            $stmtPlan->execute([$planId]);
-            $plan = $stmtPlan->fetch();
-
-            if (!$plan) {
-                $db->rollBack();
-                $_SESSION['flash_error'] = 'Không tìm thấy kế hoạch kiểm kê yêu cầu.';
-                header('Location: /warehouse/pages/inventory/create.php');
-                exit;
-            }
-
-            if ($plan['TrangThai'] !== 'Chờ thực hiện') {
-                $db->rollBack();
-                $_SESSION['flash_error'] = 'Kế hoạch này đã được lập biên bản trước đó (Trạng thái: ' . $plan['TrangThai'] . ').';
-                header('Location: /warehouse/pages/inventory/create.php');
-                exit;
-            }
-
-            // 2. Lấy danh sách hàng hóa / lô hàng trong kế hoạch từ CSDL
-            $stmtItems = $db->prepare("
-                SELECT 
-                    ct.MaHangHoa,
-                    h.TenHangHoa,
-                    ct.MaLo,
-                    h.DonViTinh,
-                    l.SoLuongTon AS TonHeThong
-                FROM CHITIET_KEHOACH_KIEMKE ct
-                JOIN HANGHOA h ON ct.MaHangHoa = h.MaHangHoa
-                JOIN LOHANG l ON ct.MaLo = l.MaLo
-                WHERE ct.MaKeHoachKiemKe = ?
-                ORDER BY ct.id ASC
-            ");
-            $stmtItems->execute([$planId]);
-            $dbItems = $stmtItems->fetchAll();
-
-            if (empty($dbItems)) {
-                $db->rollBack();
-                $_SESSION['flash_error'] = 'Kế hoạch kiểm kê không có lô hàng nào cần kiểm kê.';
-                header('Location: /warehouse/pages/inventory/create.php');
-                exit;
-            }
-
-            // 3. Kiểm tra dữ liệu thực tế người dùng nhập
-            $detailsToInsert = [];
-            foreach ($dbItems as $item) {
-                $maLo = $item['MaLo'];
-                if (!isset($qtys[$maLo]) || $qtys[$maLo] === '' || !is_numeric($qtys[$maLo])) {
-                    $db->rollBack();
-                    $_SESSION['flash_error'] = "Vui lòng nhập đầy đủ số lượng thực tế cho tất cả lô hàng (Lô {$maLo} chưa nhập hợp lệ).";
-                    header('Location: /warehouse/pages/inventory/create.php?plan_id=' . urlencode($planId));
-                    exit;
-                }
-
-                $thucTe = (int)$qtys[$maLo];
-                if ($thucTe < 0) {
-                    $db->rollBack();
-                    $_SESSION['flash_error'] = "Số lượng thực tế của lô {$maLo} không được là số âm.";
-                    header('Location: /warehouse/pages/inventory/create.php?plan_id=' . urlencode($planId));
-                    exit;
-                }
-
-                $tonHeThong = (int)$item['TonHeThong'];
-                // Chênh lệch âm nghĩa là đếm được ít hơn tồn hệ thống, dương nghĩa là đếm được nhiều hơn.
-                $chenhLech  = $thucTe - $tonHeThong;
-
-                $detailsToInsert[] = [
-                    'mat_hang'     => $item['MaHangHoa'],
-                    'ten_hang'     => $item['TenHangHoa'],
-                    'ten_lo'       => $item['MaLo'],
-                    'don_vi_tinh'  => $item['DonViTinh'],
-                    'ton_he_thong' => $tonHeThong,
-                    'thuc_te'      => $thucTe,
-                    'chenh_lech'   => $chenhLech
+            $currentLots = inventorySnapshotLots($items);
+            if (!$isPost) {
+                $snapshot = [
+                    'token' => bin2hex(random_bytes(32)),
+                    'user' => $user['id'],
+                    'warehouse' => $plan['MaKho'],
+                    'taken_at' => date('Y-m-d H:i:s'),
+                    'lots' => $currentLots,
                 ];
+                $_SESSION['inventory_count_snapshots'][$code] = $snapshot;
             }
-
-            // 4. Sinh mã biên bản duy nhất: BBKK-2026-xxx
-            $year = date('Y');
-            $prefix = "BBKK-{$year}-";
-            $stmtMax = $db->prepare("
-                SELECT MaBienBanKiemKe 
-                FROM BIENBAN_KIEMKE 
-                WHERE MaBienBanKiemKe LIKE ? 
-                ORDER BY MaBienBanKiemKe DESC 
-                LIMIT 1 
-                FOR UPDATE
-            ");
-            $stmtMax->execute([$prefix . '%']);
-            $maxCode = $stmtMax->fetchColumn();
-
-            $nextNum = 1;
-            if ($maxCode) {
-                $lastNum = (int)substr($maxCode, strlen($prefix));
-                $nextNum = $lastNum + 1;
-            }
-            $newMaBienBan = $prefix . str_pad($nextNum, 3, '0', STR_PAD_LEFT);
-
-            // Người lập tự lấy theo tài khoản đang đăng nhập
-            $nguoiLap = $user['name'] ?: $user['username'];
-            $ngayLap  = date('Y-m-d H:i:s');
-
-            // 5. Lưu biên bản vào BIENBAN_KIEMKE
-            $stmtInsertBB = $db->prepare("
-                INSERT INTO BIENBAN_KIEMKE (
-                    MaBienBanKiemKe, MaKeHoachKiemKe, TenKeHoachKiemKe, PhamViKiemKe,
-                    MaKho, NgayLap, NguoiLap, TrangThai, GhiChu
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Chờ phê duyệt', ?)
-            ");
-            $stmtInsertBB->execute([
-                $newMaBienBan,
-                $plan['MaKeHoachKiemKe'],
-                $plan['TenKeHoachKiemKe'],
-                $plan['PhamViKiemKe'],
-                $plan['MaKho'],
-                $ngayLap,
-                $nguoiLap,
-                $note ?: null
-            ]);
-
-            // 6. Lưu các dòng chi tiết vào CHITIET_BIENBAN_KIEMKE (lưu cả chênh lệch bằng 0)
-            $stmtInsertCT = $db->prepare("
-                INSERT INTO CHITIET_BIENBAN_KIEMKE (
-                    MaBienBanKiemKe, MatHang, TenHang, TenLo, DonViTinh, TonHeThong, ThucTe, ChenhLech
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ");
-            foreach ($detailsToInsert as $d) {
-                $stmtInsertCT->execute([
-                    $newMaBienBan,
-                    $d['mat_hang'],
-                    $d['ten_hang'],
-                    $d['ten_lo'],
-                    $d['don_vi_tinh'],
-                    $d['ton_he_thong'],
-                    $d['thuc_te'],
-                    $d['chenh_lech']
-                ]);
-            }
-
-            // 7. Cập nhật trạng thái kế hoạch kiểm kê sang 'Đã thực hiện'
-            $stmtUpdatePlan = $db->prepare("
-                UPDATE KEHOACH_KIEMKE 
-                SET TrangThai = 'Đã thực hiện' 
-                WHERE MaKeHoachKiemKe = ?
-            ");
-            $stmtUpdatePlan->execute([$planId]);
-
-            // Commit transaction
-            // commit() xác nhận biên bản, các dòng chi tiết và trạng thái kế hoạch đã được ghi cùng nhau.
-            $db->commit();
-
-            // Đổi mới token để chống gửi lại form
-            $_SESSION['csrf_token'] = bin2hex(random_bytes(16));
-
-            // Chuyển hướng đến màn hình kết quả thành công
-            header('Location: /warehouse/pages/inventory/create.php?success=1&id=' . urlencode($newMaBienBan));
-            exit;
-
-        } catch (Exception $e) {
-            if ($db->inTransaction()) {
-                $db->rollBack();
-            }
-            $_SESSION['flash_error'] = 'Lỗi hệ thống khi lưu biên bản: ' . $e->getMessage();
-            header('Location: /warehouse/pages/inventory/create.php?plan_id=' . urlencode($planId));
-            exit;
+            $showForm = $snapshot && $snapshot['user'] === $user['id']
+                && $snapshot['warehouse'] === $plan['MaKho'] && $snapshot['lots'] === $currentLots;
+        } catch (DomainException $exception) {
+            $error = $error ?: $exception->getMessage();
         }
     }
 }
 
-// -------------------------------------------------------------------------
-// PHÂN TÍCH CHẾ ĐỘ HIỂN THỊ (VIEW ROUTING)
-// -------------------------------------------------------------------------
-$mode = 'list'; // 'list' (Màn hình 1), 'form' (Màn hình 2), 'success' (Màn hình 3)
-$planIdParam  = trim($_GET['plan_id'] ?? '');
-$isSuccess    = !empty($_GET['success']);
-$reportId     = trim($_GET['id'] ?? '');
-
-$createdReport = null;
-$createdDetails = [];
-$activePlan = null;
-$planItems  = [];
-
-if ($isSuccess && !empty($reportId)) {
-    // -------------------------------------------------------------
-    // MÀN HÌNH 3: KẾT QUẢ LẬP BIÊN BẢN THÀNH CÔNG
-    // -------------------------------------------------------------
-    $mode = 'success';
-    $stmtRep = $db->prepare("
-        SELECT b.*, w.name AS TenKho
-        FROM BIENBAN_KIEMKE b
-        LEFT JOIN warehouses w ON b.MaKho = w.id
-        WHERE b.MaBienBanKiemKe = ?
+$stats = array_fill_keys(array_keys($types), 0);
+$plans = [];
+$visibleCount = 0;
+$page = $lastPage = 1;
+$pageSize = 10;
+$offset = 0;
+if ($code === '') {
+    $summary = $db->query("
+        SELECT w.loai_kho, COUNT(*)
+        FROM KEHOACH_KIEMKE k JOIN warehouses w ON w.ma_kho = k.MaKho
+        WHERE k.TrangThai = 'Chờ thực hiện' GROUP BY w.loai_kho
     ");
-    $stmtRep->execute([$reportId]);
-    $createdReport = $stmtRep->fetch();
-
-    if ($createdReport) {
-        $stmtDet = $db->prepare("
-            SELECT * FROM CHITIET_BIENBAN_KIEMKE 
-            WHERE MaBienBanKiemKe = ? 
-            ORDER BY id ASC
-        ");
-        $stmtDet->execute([$reportId]);
-        $createdDetails = $stmtDet->fetchAll();
-    } else {
-        $mode = 'list';
-    }
-} elseif (!empty($planIdParam)) {
-    // -------------------------------------------------------------
-    // MÀN HÌNH 2: FORM LẬP BIÊN BẢN KIỂM KÊ CHO KẾ HOẠCH ĐÃ CHỌN
-    // -------------------------------------------------------------
-    $stmtP = $db->prepare("
-        SELECT k.*, w.name AS TenKho
-        FROM KEHOACH_KIEMKE k
-        JOIN warehouses w ON k.MaKho = w.id
-        WHERE k.MaKeHoachKiemKe = ?
-    ");
-    $stmtP->execute([$planIdParam]);
-    $activePlan = $stmtP->fetch();
-
-    if ($activePlan && $activePlan['TrangThai'] === 'Chờ thực hiện') {
-        $mode = 'form';
-        $stmtIt = $db->prepare("
-            SELECT 
-                ct.MaHangHoa,
-                h.TenHangHoa,
-                ct.MaLo,
-                h.DonViTinh,
-                l.SoLuongTon AS TonHeThong
-            FROM CHITIET_KEHOACH_KIEMKE ct
-            JOIN HANGHOA h ON ct.MaHangHoa = h.MaHangHoa
-            JOIN LOHANG l ON ct.MaLo = l.MaLo
-            WHERE ct.MaKeHoachKiemKe = ?
-            ORDER BY ct.id ASC
-        ");
-        $stmtIt->execute([$planIdParam]);
-        $planItems = $stmtIt->fetchAll();
-    } else {
-        $mode = 'list';
-        if ($activePlan && $activePlan['TrangThai'] !== 'Chờ thực hiện') {
-            $flash_error = 'Kế hoạch này đã được lập biên bản (Trạng thái: ' . $activePlan['TrangThai'] . ').';
-        } else {
-            $flash_error = 'Không tìm thấy kế hoạch kiểm kê yêu cầu.';
-        }
-    }
+    $stats = $summary->fetchAll(PDO::FETCH_KEY_PAIR) + $stats;
 }
-
-// -------------------------------------------------------------------------
-// NẾU Ở MÀN HÌNH 1: LẤY DANH SÁCH KẾ HOẠCH KIỂM KÊ
-// -------------------------------------------------------------------------
-$plansList = [];
-$pendingCount = 0;
-if ($mode === 'list') {
-    $stmtPlans = $db->query("
-        SELECT k.MaKeHoachKiemKe, k.TenKeHoachKiemKe, w.name AS TenKho, k.PhamViKiemKe, k.TrangThai, k.MaKho
-        FROM KEHOACH_KIEMKE k
-        JOIN warehouses w ON k.MaKho = w.id
-        ORDER BY CASE WHEN k.TrangThai = 'Chờ thực hiện' THEN 1 ELSE 2 END, k.NgayTao DESC, k.MaKeHoachKiemKe ASC
+if ($code === '' && $dateError === '') {
+    $where = " WHERE k.TrangThai = 'Chờ thực hiện'";
+    $args = [];
+    if ($kind !== '') {
+        $where .= ' AND w.loai_kho = ?';
+        $args[] = $kind;
+    }
+    if ($search !== '') {
+        $where .= " AND (k.MaKeHoachKiemKe LIKE ? ESCAPE '!' OR k.TenKeHoachKiemKe LIKE ? ESCAPE '!')";
+        $pattern = '%' . strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+        array_push($args, $pattern, $pattern);
+    }
+    if ($from !== '') {
+        $where .= ' AND k.NgayTao >= ?';
+        $args[] = $from . ' 00:00:00';
+    }
+    if ($to !== '') {
+        $where .= ' AND k.NgayTao <= ?';
+        $args[] = $to . ' 23:59:59';
+    }
+    $source = ' FROM KEHOACH_KIEMKE k JOIN warehouses w ON w.ma_kho = k.MaKho';
+    $count = $db->prepare('SELECT COUNT(*)' . $source . $where);
+    $count->execute($args);
+    $visibleCount = (int)$count->fetchColumn();
+    $lastPage = max(1, (int)ceil($visibleCount / $pageSize));
+    $page = min($requestedPage, $lastPage);
+    $offset = ($page - 1) * $pageSize;
+    $list = $db->prepare("
+        SELECT k.MaKeHoachKiemKe, k.TenKeHoachKiemKe, k.NgayTao, k.NgayDuKien, w.ten_kho AS TenKho,
+               (SELECT COUNT(DISTINCT d.MaHangHoa) FROM CHITIET_KEHOACH_KIEMKE d
+                WHERE d.MaKeHoachKiemKe = k.MaKeHoachKiemKe) AS SoMatHang
+        {$source} {$where}
+        ORDER BY k.NgayDuKien IS NULL, k.NgayDuKien, k.MaKeHoachKiemKe
+        LIMIT {$pageSize} OFFSET {$offset}
     ");
-    $plansList = $stmtPlans->fetchAll();
-    $pendingCount = count(array_filter($plansList, function($p) {
-        return $p['TrangThai'] === 'Chờ thực hiện';
-    }));
+    $list->execute($args);
+    $plans = $list->fetchAll();
+}
+$summaryCards = ['Kế hoạch chờ kiểm kê' => array_sum($stats)];
+foreach ($types as $group => $label) {
+    $summaryCards[$label] = $stats[$group];
 }
 ?>
 <!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Lập biên bản kiểm kê — Quản Lý Kho</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><?= $escape($title) ?> — Quản lý kho</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-  <link rel="stylesheet" href="/warehouse/assets/css/dashboard.css">
-  <style>
-    .diff-neg {
-      color: #DC2626 !important;
-      background: #FEE2E2;
-      border: 1px solid #FECACA;
-      padding: 2px 8px;
-      border-radius: 4px;
-      font-weight: 700;
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-    }
-    .diff-pos {
-      color: #16A34A !important;
-      background: #DCFCE7;
-      border: 1px solid #BBF7D0;
-      padding: 2px 8px;
-      border-radius: 4px;
-      font-weight: 700;
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-    }
-    .diff-zero {
-      color: #6B7280 !important;
-      font-weight: 600;
-    }
-  </style>
+  <link rel="stylesheet" href="<?= $escape(appUrl('/assets/css/dashboard.css')) ?>">
+  <?php if ($showForm): ?><script src="<?= $escape(appUrl('/assets/js/inventory_create.js')) ?>" defer></script><?php endif; ?>
+  <?php if ($code === ''): ?><script src="<?= $escape(appUrl('/assets/js/live_plan_filter.js')) ?>" defer></script><?php endif; ?>
 </head>
 <body>
-
-<!-- ═══════════════ SIDEBAR ═══════════════ -->
-<?php $activePage = 'inventory-create'; require __DIR__ . '/../../includes/sidebar.php'; ?>
-
+<?php require __DIR__ . '/../../includes/sidebar.php'; ?>
 <div id="overlay" onclick="closeSidebar()"></div>
-
-<!-- ═══════════════ MAIN WRAPPER ═══════════════ -->
 <div id="main-wrap">
+  <?php renderTopbar($code === '' ? [['label' => $title]] : [['label' => $title, 'url' => $listUrl], ['label' => $code]]); ?>
+  <main class="dashboard-main dashboard-main-wide">
+    <h1 class="dash-section-title"><?= $escape($title) ?></h1>
+    <?php if ($notice !== ''): ?><p class="mb-4 rounded border border-green-200 bg-green-50 p-3 text-sm text-green-800" role="status"><?= $escape($notice) ?></p><?php endif; ?>
+    <?php if ($error !== ''): ?><p class="mb-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert"><?= $escape($error) ?></p><?php endif; ?>
 
-  <!-- TOPBAR -->
-  <header id="topbar">
-    <button onclick="toggleSidebar()" class="lg:hidden p-1.5 rounded hover:bg-gray-100 text-gray-700 mr-1">
-      <i class="fa-solid fa-bars text-base"></i>
-    </button>
-
-    <div class="flex items-center gap-1.5 text-sm flex-1 min-w-0">
-      <a href="/warehouse/pages/dashboard.php" class="text-gray-400 hover:text-red-700">
-        <i class="fa-solid fa-house text-xs"></i>
-      </a>
-      <span class="text-gray-400">/</span>
-      <span class="text-gray-500">Kiểm kê</span>
-      <span class="text-gray-400">/</span>
-      <span class="breadcrumb-label">Lập biên bản kiểm kê</span>
-    </div>
-
-    <div class="flex items-center gap-3">
-      <div class="hidden sm:flex badge-branch">
-        <i class="fa-solid fa-location-dot text-xs" style="color: #B91C1C;"></i>
-        <span><?= htmlspecialchars($user['warehouse_name']) ?></span>
-      </div>
-
-      <div class="relative" id="userDropWrap">
-        <button class="user-pill" onclick="toggleDrop()">
-          <div class="user-avatar"><?= $initials ?></div>
-          <div class="hidden md:block text-left">
-            <div class="user-name"><?= htmlspecialchars($user['name']) ?></div>
-            <span class="<?= getRoleBadgeClass($user['role']) ?> text-[10px] py-0 px-1.5 leading-tight">
-              <?= getRoleLabel($user['role']) ?>
-            </span>
-          </div>
-          <i class="fa-solid fa-chevron-down text-gray-400 text-xs ml-1"></i>
-        </button>
-
-        <div id="userDrop" class="user-dropdown">
-          <div class="user-drop-header">
-            <div class="font-bold text-gray-900"><?= htmlspecialchars($user['name']) ?></div>
-            <div class="text-xs text-gray-500 mt-0.5">@<?= htmlspecialchars($user['username']) ?></div>
-          </div>
-          <a href="/warehouse/auth/logout.php" class="user-drop-logout">
-            <i class="fa-solid fa-arrow-right-from-bracket"></i>
-            <span>Đăng xuất</span>
-          </a>
-        </div>
-      </div>
-    </div>
-  </header>
-
-  <!-- NỘI DUNG CHÍNH -->
-  <main class="dashboard-main">
-
-    <div class="mb-3">
-      <a class="btn-secondary btn-sm" href="/warehouse/pages/dashboard.php">
-        <i class="fa-solid fa-arrow-left text-xs"></i>
-        Quay lại
-      </a>
-    </div>
-
-    <!-- Flash Thông báo -->
-    <?php if ($flash_success): ?>
-      <div class="mb-4 p-3 bg-green-50 border border-green-200 text-green-800 rounded text-xs flex items-center gap-2">
-        <i class="fa-solid fa-circle-check text-green-600 text-sm"></i>
-        <span><?= htmlspecialchars($flash_success) ?></span>
-      </div>
-    <?php endif; ?>
-    <?php if ($flash_error): ?>
-      <div class="mb-4 p-3 bg-red-50 border border-red-200 text-red-800 rounded text-xs flex items-center gap-2">
-        <i class="fa-solid fa-triangle-exclamation text-red-600 text-sm"></i>
-        <span><?= htmlspecialchars($flash_error) ?></span>
-      </div>
-    <?php endif; ?>
-
-    <?php if ($mode === 'list'): ?>
-      <!-- ═══════════════════════════════════════════════════════════════
-           MÀN HÌNH 1: DANH SÁCH KẾ HOẠCH KIỂM KÊ (CHỜ THỰC HIỆN)
-           ═══════════════════════════════════════════════════════════════ -->
-      <section class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
-        <div>
-          <h1 class="text-xl font-bold text-gray-900">Lập biên bản kiểm kê</h1>
-        </div>
-      </section>
-
-      <div class="table-card">
-        <div class="table-card-header">
-          <div class="table-card-title">
-            <i class="fa-solid fa-calendar-check" style="color: #B91C1C;"></i>
-            Danh sách kế hoạch kiểm kê
-          </div>
-          <div>
-            <span class="status-badge status-processing">
-              <i class="fa-solid fa-hourglass-half text-[10px] mr-1"></i>
-              <?= $pendingCount ?> kế hoạch chờ thực hiện
-            </span>
-          </div>
-        </div>
-
+    <?php if ($code === ''): ?>
+      <section class="table-card" aria-labelledby="inventory-pending">
+        <header class="table-card-header"><h2 class="table-card-title" id="inventory-pending">Danh sách kế hoạch chờ kiểm kê</h2></header>
+        <dl class="grid gap-2.5 p-4 sm:grid-cols-2 xl:grid-cols-4">
+          <?php foreach ($summaryCards as $label => $value): ?>
+            <div class="rounded border border-slate-200 bg-slate-50 px-3 py-2.5">
+              <dt class="text-xs text-slate-600"><?= $escape($label) ?></dt>
+              <dd class="mt-0.5 text-xl font-medium text-[#1565C0]"><?= $number($value) ?></dd>
+            </div>
+          <?php endforeach; ?>
+        </dl>
+        <form method="get" action="<?= $escape($path) ?>" data-live-plan-filter data-result-id="inventory-plan-results" data-message-id="inventory-filter-message" class="flex flex-wrap items-end gap-3 px-4 pb-4">
+          <label class="grid w-full gap-1 text-xs text-slate-600 sm:w-72">
+            Tìm theo mã hoặc tên kế hoạch
+            <input type="search" name="q" maxlength="120" value="<?= $escape($search) ?>" class="rounded border border-slate-300 px-2.5 py-2 text-[13px] text-slate-800">
+          </label>
+          <label class="grid w-full gap-1 text-xs text-slate-600 sm:w-48">
+            Loại kho
+            <select name="loai_kho" class="rounded border border-slate-300 px-2.5 py-2 text-[13px] text-slate-800">
+              <option value="">Tất cả kho</option>
+              <?php foreach ($types as $key => $typeName): ?><option value="<?= $key ?>" <?= $key === $kind ? 'selected' : '' ?>><?= $escape($typeName) ?></option><?php endforeach; ?>
+            </select>
+          </label>
+          <noscript><button type="submit" class="btn-secondary">Tìm kiếm</button></noscript>
+          <?php foreach (['from' => ['Từ ngày yêu cầu', $from], 'to' => ['Đến ngày yêu cầu', $to]] as $key => [$label, $value]): ?>
+            <label class="grid gap-1 text-xs text-slate-600"><?= $escape($label) ?>
+              <input type="date" name="<?= $key ?>" value="<?= $escape($value) ?>" class="rounded border border-slate-300 bg-white px-2.5 py-2 text-[13px] text-slate-800">
+            </label>
+          <?php endforeach; ?>
+        </form>
+        <p id="inventory-filter-message" class="px-4 pb-3 text-xs text-red-700" role="status" hidden></p>
+        <div id="inventory-plan-results">
+        <?php if ($dateError !== ''): ?>
+          <p class="px-4 pb-3 text-sm text-red-700" role="alert"><?= $escape($dateError) ?></p>
+        <?php else: ?>
         <div class="overflow-x-auto">
-          <table class="custom-table">
-            <thead>
-              <tr>
-                <th style="width: 130px;">Mã kế hoạch</th>
-                <th>Tên kế hoạch</th>
-                <th>Kho kiểm kê</th>
-                <th>Phạm vi kiểm kê</th>
-                <th style="width: 140px;">Trạng thái</th>
-                <!-- Cột chứa nút chọn: để trống tiêu đề theo yêu cầu -->
-                <th style="width: 160px; text-align: right;"></th>
-              </tr>
-            </thead>
+          <table class="custom-table min-w-[810px]">
+            <thead><tr>
+              <th scope="col">Mã kế hoạch</th><th scope="col">Tên kế hoạch</th><th scope="col">Kho</th>
+              <th scope="col">Ngày yêu cầu</th><th scope="col">Thời gian dự kiến</th><th scope="col" class="text-right">Số mặt hàng</th><th scope="col" class="text-right">Thao tác</th>
+            </tr></thead>
             <tbody>
-              <?php if (empty($plansList)): ?>
+              <?php foreach ($plans as $entry): ?>
                 <tr>
-                  <td colspan="6" class="text-center py-8 text-gray-500 italic">
-                    <i class="fa-solid fa-clipboard-check text-2xl text-gray-300 block mb-2"></i>
-                    Hiện không có kế hoạch kiểm kê nào.
-                  </td>
-                </tr>
-              <?php else: ?>
-                <?php foreach ($plansList as $p): ?>
-                  <tr>
-                    <td class="font-bold text-gray-900 font-mono">
-                      <?= htmlspecialchars($p['MaKeHoachKiemKe']) ?>
-                    </td>
-                    <td class="font-bold text-gray-800">
-                      <?= htmlspecialchars($p['TenKeHoachKiemKe']) ?>
-                    </td>
-                    <td>
-                      <span class="inline-flex items-center gap-1.5 text-gray-800">
-                        <i class="fa-solid fa-warehouse text-gray-400 text-xs"></i>
-                        <?= htmlspecialchars($p['TenKho']) ?>
-                      </span>
-                    </td>
-                    <td>
-                      <span class="px-2 py-0.5 bg-red-50 text-red-700 rounded text-xs font-medium border border-red-200">
-                        <?= htmlspecialchars($p['PhamViKiemKe']) ?>
-                      </span>
-                    </td>
-                    <td>
-                      <?php if ($p['TrangThai'] === 'Đã thực hiện'): ?>
-                        <span class="status-badge status-approved">
-                          <i class="fa-solid fa-circle-check text-[10px] mr-1"></i>
-                          <?= htmlspecialchars($p['TrangThai']) ?>
-                        </span>
-                      <?php else: ?>
-                        <span class="status-badge status-waiting">
-                          <i class="fa-solid fa-clock text-[10px] mr-1"></i>
-                          <?= htmlspecialchars($p['TrangThai']) ?>
-                        </span>
-                      <?php endif; ?>
-                    </td>
-                    <td class="text-right" style="white-space: nowrap;">
-                      <?php if ($p['TrangThai'] === 'Đã thực hiện'): ?>
-                        <button type="button" disabled 
-                                class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed inline-flex items-center gap-1.5"
-                                title="Kế hoạch này đã được lập biên bản">
-                          <i class="fa-solid fa-circle-check text-green-600 text-xs"></i>
-                          <span>Đã lập biên bản</span>
-                        </button>
-                      <?php else: ?>
-                        <a href="/warehouse/pages/inventory/create.php?plan_id=<?= urlencode($p['MaKeHoachKiemKe']) ?>" 
-                           class="btn-primary" 
-                           style="padding: 6px 14px; font-size: 12px; display: inline-flex; align-items: center; gap: 6px;">
-                          <span>Chọn kế hoạch</span>
-                          <i class="fa-solid fa-arrow-right text-[10px]"></i>
-                        </a>
-                      <?php endif; ?>
-                    </td>
-                  </tr>
-                <?php endforeach; ?>
-              <?php endif; ?>
-            </tbody>
-          </table>
-        </div>
-
-        <div class="p-3 bg-gray-50 border-t border-gray-200 text-xs text-gray-500">
-          <i class="fa-solid fa-circle-info text-blue-600 mr-1"></i>
-          Kế hoạch đã thực hiện sẽ không thể chọn để lập thêm biên bản. Dữ liệu được quản lý đồng bộ theo thời gian thực.
-        </div>
-      </div>
-
-    <?php elseif ($mode === 'form'): ?>
-      <!-- ═══════════════════════════════════════════════════════════════
-           MÀN HÌNH 2: LẬP BIÊN BẢN KIỂM KÊ (NHẬP SỐ LƯỢNG THỰC TẾ)
-           ═══════════════════════════════════════════════════════════════ -->
-      <div class="mb-4">
-        <a href="/warehouse/pages/inventory/create.php" class="btn-secondary inline-flex items-center gap-1.5 text-xs font-bold">
-          <i class="fa-solid fa-arrow-left"></i>
-          Quay lại danh sách
-        </a>
-      </div>
-
-      <!-- Khối thông tin kế hoạch kiểm kê -->
-      <section class="table-card mb-6">
-        <div class="table-card-header">
-          <div class="table-card-title">
-            <i class="fa-solid fa-circle-info" style="color: #B91C1C;"></i>
-            Thông tin kế hoạch kiểm kê
-          </div>
-          <div>
-            <span class="status-badge status-waiting">
-              <i class="fa-solid fa-hourglass-half text-[10px] mr-1"></i>Trạng thái: Chờ thực hiện
-            </span>
-          </div>
-        </div>
-
-        <div class="p-5 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-xs bg-white">
-          <div class="p-3 bg-gray-50 rounded border border-gray-200">
-            <span class="text-gray-500 font-bold block mb-1">Mã kế hoạch:</span>
-            <span class="text-base font-bold text-gray-900 font-mono"><?= htmlspecialchars($activePlan['MaKeHoachKiemKe']) ?></span>
-          </div>
-          <div class="p-3 bg-gray-50 rounded border border-gray-200 md:col-span-2">
-            <span class="text-gray-500 font-bold block mb-1">Tên kế hoạch:</span>
-            <span class="text-sm font-bold text-gray-900"><?= htmlspecialchars($activePlan['TenKeHoachKiemKe']) ?></span>
-          </div>
-          <div class="p-3 bg-gray-50 rounded border border-gray-200">
-            <span class="text-gray-500 font-bold block mb-1">Kho kiểm kê:</span>
-            <span class="text-sm font-bold text-gray-900"><?= htmlspecialchars($activePlan['TenKho']) ?> (<?= htmlspecialchars($activePlan['MaKho']) ?>)</span>
-          </div>
-          <div class="p-3 bg-gray-50 rounded border border-gray-200 md:col-span-4">
-            <span class="text-gray-500 font-bold block mb-1">Phạm vi kiểm kê:</span>
-            <span class="text-sm font-bold text-red-700"><?= htmlspecialchars($activePlan['PhamViKiemKe']) ?></span>
-          </div>
-        </div>
-      </section>
-
-      <!-- Form nhập kết quả kiểm kê thực tế -->
-      <form method="POST" action="/warehouse/pages/inventory/create.php" id="auditForm" onsubmit="return validateBeforeSubmit();">
-        <input type="hidden" name="action" value="submit_audit">
-        <input type="hidden" name="plan_id" value="<?= htmlspecialchars($activePlan['MaKeHoachKiemKe']) ?>">
-        <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
-
-        <section class="table-card mb-6">
-          <div class="table-card-header">
-            <div>
-              <div class="table-card-title">
-                <i class="fa-solid fa-clipboard-list text-red-700"></i>
-                Nhập Kết Quả Kiểm Kê Thực Tế
-              </div>
-              <div class="text-xs text-gray-500 mt-0.5">
-                Nhập đầy đủ số lượng thực tế của từng lô hàng. Giá trị 0 được chấp nhận là hợp lệ.
-              </div>
-            </div>
-            <div>
-              <span class="px-2.5 py-1 bg-gray-100 text-gray-700 rounded text-xs font-bold border border-gray-200">
-                <?= count($planItems) ?> lô hàng
-              </span>
-            </div>
-          </div>
-
-          <div class="overflow-x-auto">
-            <table class="custom-table">
-              <thead>
-                <tr>
-                  <th style="width: 120px;">Mã hàng</th>
-                  <th>Tên hàng hóa</th>
-                  <th style="width: 120px;">Mã lô</th>
-                  <th style="width: 80px;">ĐVT</th>
-                  <th style="width: 130px; text-align: right;">Tồn hệ thống</th>
-                  <th style="width: 160px; text-align: right;">Thực tế <span class="text-red-600">*</span></th>
-                  <th style="width: 140px; text-align: right;">Chênh lệch</th>
-                </tr>
-              </thead>
-              <tbody>
-                <?php foreach ($planItems as $idx => $it): ?>
-                  <tr>
-                    <td class="font-mono font-bold text-gray-900">
-                      <?= htmlspecialchars($it['MaHangHoa']) ?>
-                    </td>
-                    <td class="font-medium text-gray-800">
-                      <?= htmlspecialchars($it['TenHangHoa']) ?>
-                    </td>
-                    <td>
-                      <span class="px-2 py-0.5 bg-gray-100 rounded text-xs font-mono font-bold text-gray-700 border border-gray-200">
-                        <?= htmlspecialchars($it['MaLo']) ?>
-                      </span>
-                    </td>
-                    <td class="text-gray-600">
-                      <?= htmlspecialchars($it['DonViTinh']) ?>
-                    </td>
-                    <td class="text-right font-bold text-gray-900">
-                      <?= number_format($it['TonHeThong']) ?>
-                    </td>
-                    <td class="text-right">
-                      <input type="number" 
-                             name="qty[<?= htmlspecialchars($it['MaLo']) ?>]" 
-                             id="qty_<?= $idx ?>" 
-                             data-system="<?= (int)$it['TonHeThong'] ?>"
-                             min="0" 
-                             step="1" 
-                             required 
-                             class="form-control text-right font-bold qty-input w-28 ml-auto" 
-                             placeholder="Nhập SL" 
-                             aria-label="Số lượng thực tế <?= htmlspecialchars($it['TenHangHoa']) ?>"
-                             oninput="updateRowDiff(<?= $idx ?>)">
-                    </td>
-                    <td class="text-right">
-                      <div id="diff_<?= $idx ?>" class="diff-zero">—</div>
-                    </td>
-                  </tr>
-                <?php endforeach; ?>
-              </tbody>
-            </table>
-          </div>
-
-          <!-- Khối ghi chú & thống kê chênh lệch -->
-          <div class="p-5 border-t border-gray-200 bg-gray-50 space-y-4">
-            <div>
-              <label for="ghi_chu" class="block text-xs font-bold text-gray-800 mb-1">
-                Ghi chú kiểm kê <span class="text-gray-500 font-normal">(không bắt buộc, tối đa 1.000 ký tự)</span>:
-              </label>
-              <textarea name="ghi_chu" 
-                        id="ghi_chu" 
-                        rows="3" 
-                        maxlength="1000" 
-                        class="form-control w-full text-xs" 
-                        placeholder="Ví dụ: Đã kiểm đếm đầy đủ; lô NVL001 có một số bao bì bị hư hỏng..."></textarea>
-            </div>
-
-            <!-- Thống kê chênh lệch tức thì -->
-            <div class="flex flex-wrap items-center gap-3 pt-2 border-t border-gray-200 text-xs">
-              <span class="font-bold text-gray-700">Tổng kết kiểm kê:</span>
-              <div class="px-3 py-1.5 bg-red-50 border border-red-200 rounded text-red-800">
-                Thiếu hàng: <b id="statMissing" class="font-bold">0</b> lô
-              </div>
-              <div class="px-3 py-1.5 bg-gray-100 border border-gray-200 rounded text-gray-700">
-                Khớp số lượng: <b id="statMatched" class="font-bold">0</b> lô
-              </div>
-              <div class="px-3 py-1.5 bg-green-50 border border-green-200 rounded text-green-800">
-                Thừa hàng: <b id="statSurplus" class="font-bold">0</b> lô
-              </div>
-            </div>
-
-            <!-- Cảnh báo lỗi validate JS -->
-            <div id="validationAlert" class="hidden p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded flex items-center gap-2">
-              <i class="fa-solid fa-triangle-exclamation text-red-600"></i>
-              <span id="validationMsg">Vui lòng nhập đầy đủ số lượng thực tế là số nguyên không âm cho tất cả lô hàng (có thể nhập 0).</span>
-            </div>
-
-            <!-- Nút thao tác -->
-            <div class="flex items-center justify-end gap-3 pt-3 border-t border-gray-200">
-              <a href="/warehouse/pages/inventory/create.php" class="btn-secondary">
-                Hủy bỏ / Quay lại
-              </a>
-              <button type="submit" id="btnSubmit" class="btn-primary" style="padding: 10px 20px; font-size: 13px;">
-                <i class="fa-solid fa-check mr-1.5"></i>
-                Xác nhận lập biên bản
-              </button>
-            </div>
-          </div>
-        </section>
-      </form>
-
-    <?php elseif ($mode === 'success' && $createdReport): ?>
-      <!-- ═══════════════════════════════════════════════════════════════
-           MÀN HÌNH 3: KẾT QUẢ XÁC NHẬN LẬP BIÊN BẢN THÀNH CÔNG
-           ═══════════════════════════════════════════════════════════════ -->
-      <div class="mb-6 p-4 bg-green-50 border-2 border-green-500 rounded-lg text-green-900">
-        <div class="flex items-start gap-3">
-          <i class="fa-solid fa-circle-check text-2xl text-green-600 mt-0.5"></i>
-          <div>
-            <h2 class="text-base font-bold text-green-900">✓ Lập biên bản kiểm kê thành công!</h2>
-            <p class="text-xs text-green-800 mt-1">
-              Biên bản đã được ghi nhận và chuyển sang trạng thái <strong>Chờ phê duyệt</strong>. Kế hoạch kiểm kê đã chuyển sang <strong>Đã thực hiện</strong>.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <!-- Card thông tin biên bản vừa lập -->
-      <section class="table-card mb-6">
-        <div class="table-card-header">
-          <div class="table-card-title">
-            <i class="fa-solid fa-file-invoice text-red-700"></i>
-            Thông Tin Biên Bản Vừa Lập
-          </div>
-          <div>
-            <span class="status-badge status-waiting">
-              <i class="fa-solid fa-hourglass-half text-[10px] mr-1"></i>Trạng thái: Chờ phê duyệt
-            </span>
-          </div>
-        </div>
-
-        <div class="p-5 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-xs bg-white">
-          <div class="p-3 bg-gray-50 rounded border border-gray-200">
-            <span class="text-gray-500 font-bold block mb-1">Mã biên bản:</span>
-            <span class="text-lg font-bold text-red-700 font-mono"><?= htmlspecialchars($createdReport['MaBienBanKiemKe']) ?></span>
-          </div>
-          <div class="p-3 bg-gray-50 rounded border border-gray-200">
-            <span class="text-gray-500 font-bold block mb-1">Mã kế hoạch:</span>
-            <span class="text-sm font-bold text-gray-900 font-mono"><?= htmlspecialchars($createdReport['MaKeHoachKiemKe']) ?></span>
-          </div>
-          <div class="p-3 bg-gray-50 rounded border border-gray-200">
-            <span class="text-gray-500 font-bold block mb-1">Người lập:</span>
-            <span class="text-sm font-bold text-gray-900"><?= htmlspecialchars($createdReport['NguoiLap']) ?></span>
-          </div>
-          <div class="p-3 bg-gray-50 rounded border border-gray-200">
-            <span class="text-gray-500 font-bold block mb-1">Ngày lập biên bản:</span>
-            <span class="text-sm font-bold text-gray-800"><?= date('d/m/Y H:i:s', strtotime($createdReport['NgayLap'])) ?></span>
-          </div>
-          <div class="p-3 bg-gray-50 rounded border border-gray-200">
-            <span class="text-gray-500 font-bold block mb-1">Trạng thái kế hoạch:</span>
-            <span class="status-badge status-completed">
-              <i class="fa-solid fa-circle-check text-[10px] mr-1"></i>Đã thực hiện
-            </span>
-          </div>
-          <div class="p-3 bg-gray-50 rounded border border-gray-200">
-            <span class="text-gray-500 font-bold block mb-1">Trạng thái biên bản:</span>
-            <span class="status-badge status-waiting">
-              <i class="fa-solid fa-clock text-[10px] mr-1"></i>Chờ phê duyệt
-            </span>
-          </div>
-        </div>
-      </section>
-
-      <!-- Card Bảng chi tiết kết quả kiểm kê -->
-      <section class="table-card mb-6">
-        <div class="table-card-header">
-          <div class="table-card-title">
-            <i class="fa-solid fa-scale-unbalanced text-red-700"></i>
-            Chi Tiết Kết Quả Kiểm Kê
-          </div>
-          <div class="text-xs text-gray-500">
-            Chênh lệch = Thực tế − Tồn hệ thống
-          </div>
-        </div>
-
-        <div class="overflow-x-auto">
-          <table class="custom-table">
-            <thead>
-              <tr>
-                <th>Mã hàng</th>
-                <th>Hàng hóa</th>
-                <th>Lô</th>
-                <th>ĐVT</th>
-                <th class="text-right">Tồn hệ thống</th>
-                <th class="text-right">Thực tế</th>
-                <th class="text-right">Chênh lệch</th>
-              </tr>
-            </thead>
-            <tbody>
-              <?php foreach ($createdDetails as $d): 
-                $cl = (int)$d['ChenhLech'];
-              ?>
-                <tr>
-                  <td class="font-mono font-bold text-gray-900"><?= htmlspecialchars($d['MatHang']) ?></td>
-                  <td class="font-medium text-gray-800"><?= htmlspecialchars($d['TenHang']) ?></td>
-                  <td>
-                    <span class="px-2 py-0.5 bg-gray-100 rounded text-xs font-mono font-bold text-gray-700 border border-gray-200">
-                      <?= htmlspecialchars($d['TenLo']) ?>
-                    </span>
-                  </td>
-                  <td><?= htmlspecialchars($d['DonViTinh']) ?></td>
-                  <td class="text-right font-bold text-gray-800"><?= number_format($d['TonHeThong']) ?></td>
-                  <td class="text-right font-bold text-gray-900"><?= number_format($d['ThucTe']) ?></td>
-                  <td class="text-right">
-                    <?php if ($cl < 0): ?>
-                      <span class="diff-neg">
-                        <i class="fa-solid fa-arrow-down text-[10px]"></i>
-                        <?= number_format($cl) ?> (Thiếu)
-                      </span>
-                    <?php elseif ($cl > 0): ?>
-                      <span class="diff-pos">
-                        <i class="fa-solid fa-arrow-up text-[10px]"></i>
-                        +<?= number_format($cl) ?> (Thừa)
-                      </span>
-                    <?php else: ?>
-                      <span class="diff-zero">0 (Khớp)</span>
-                    <?php endif; ?>
-                  </td>
+                  <td class="whitespace-nowrap"><?= $escape($entry['MaKeHoachKiemKe']) ?></td><td><?= $escape($entry['TenKeHoachKiemKe']) ?></td><td><?= $escape($entry['TenKho']) ?></td>
+                  <td><?= $entry['NgayTao'] ? date('d/m/Y', strtotime($entry['NgayTao'])) : '—' ?></td>
+                  <td><?= $escape($plannedDate($entry['NgayDuKien'])) ?></td><td class="text-right"><?= $number($entry['SoMatHang']) ?></td>
+                  <td class="text-right"><a class="btn-primary" href="<?= $escape($url(['plan_id' => $entry['MaKeHoachKiemKe']] + $filters + ($page > 1 ? ['page' => $page] : []))) ?>" aria-label="<?= $escape('Chọn kế hoạch ' . $entry['MaKeHoachKiemKe']) ?>">Chọn</a></td>
                 </tr>
               <?php endforeach; ?>
+              <?php if (!$plans): ?><tr><td colspan="7" class="!p-6 !text-center text-slate-500">Không có kế hoạch phù hợp.</td></tr><?php endif; ?>
             </tbody>
           </table>
         </div>
-
-        <?php if (!empty($createdReport['GhiChu'])): ?>
-          <div class="p-4 bg-gray-50 border-t border-gray-200 text-xs">
-            <span class="font-bold text-gray-700 block mb-1">GHI CHÚ KIỂM KÊ:</span>
-            <p class="text-gray-800 italic bg-white p-3 rounded border border-gray-200 whitespace-pre-wrap"><?= htmlspecialchars($createdReport['GhiChu']) ?></p>
-          </div>
+        <?php if ($plans): ?>
+          <footer class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-xs text-slate-600">
+            <span role="status">Hiển thị <?= $number($offset + 1) ?>–<?= $number($offset + count($plans)) ?> trên <?= $number($visibleCount) ?> kế hoạch</span>
+            <?php if ($lastPage > 1): ?>
+              <nav aria-label="Phân trang kế hoạch" class="flex items-center gap-2">
+                <?php if ($page > 1): ?><a class="btn-secondary" href="<?= $escape($pageUrl($page - 1)) ?>">‹ Trước</a><?php else: ?><span class="btn-secondary opacity-50" aria-disabled="true">‹ Trước</span><?php endif; ?>
+                <span><?= $page ?> / <?= $lastPage ?></span>
+                <?php if ($page < $lastPage): ?><a class="btn-secondary" href="<?= $escape($pageUrl($page + 1)) ?>">Sau ›</a><?php else: ?><span class="btn-secondary opacity-50" aria-disabled="true">Sau ›</span><?php endif; ?>
+              </nav>
+            <?php endif; ?>
+          </footer>
         <?php endif; ?>
-
-        <div class="p-4 bg-blue-50 border-t border-blue-200 text-xs text-blue-900 flex items-center justify-between flex-wrap gap-3">
-          <div class="flex items-center gap-2">
-            <i class="fa-solid fa-circle-info text-blue-600"></i>
-            <span>Tồn kho hệ thống được giữ nguyên. Phê duyệt chênh lệch và điều chỉnh tồn kho thuộc chức năng của Ban Giám Đốc.</span>
-          </div>
-          <div>
-            <a href="/warehouse/pages/inventory/create.php" class="btn-secondary font-bold">
-              <i class="fa-solid fa-list mr-1.5"></i>
-              Về danh sách kế hoạch
-            </a>
-          </div>
+        <?php endif; ?>
         </div>
       </section>
-
+    <?php else: ?>
+      <div class="mb-4 flex flex-wrap gap-2">
+        <a class="btn-secondary" href="<?= $escape($listUrl) ?>" data-inventory-leave><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Quay lại</a>
+        <?php if ($plan && $plan['TrangThai'] === 'Chờ thực hiện' && !$showForm): ?>
+          <a class="btn-primary" href="<?= $escape($formUrl) ?>">Chốt lại số tồn</a>
+        <?php endif; ?>
+      </div>
+      <?php if ($plan): ?>
+        <section class="table-card" aria-labelledby="inventory-plan-info">
+          <header class="table-card-header"><h2 class="table-card-title" id="inventory-plan-info">Thông tin kế hoạch kiểm kê</h2></header>
+          <dl class="grid gap-3 p-4 text-[13px] sm:grid-cols-2 lg:grid-cols-3">
+            <?php foreach ([
+                'Mã kế hoạch' => $plan['MaKeHoachKiemKe'], 'Tên kế hoạch' => $plan['TenKeHoachKiemKe'], 'Kho kiểm kê' => $plan['TenKho'],
+                'Phạm vi kiểm kê' => $plan['PhamViKiemKe'], 'Thời gian dự kiến' => $plannedDate($plan['NgayDuKien']),
+                'Ngày kiểm kê' => $snapshot ? date('d/m/Y', strtotime($snapshot['taken_at'])) : '—',
+            ] as $label => $value): ?>
+              <div class="rounded border border-slate-200 bg-slate-50 px-3 py-2.5">
+                <dt class="mb-1 text-xs text-slate-600"><?= $escape($label) ?></dt><dd class="break-words"><?= $escape($value) ?></dd>
+              </div>
+            <?php endforeach; ?>
+          </dl>
+        </section>
+      <?php endif; ?>
+      <?php if ($showForm): ?>
+        <section class="table-card" aria-labelledby="inventory-check-items">
+          <header class="table-card-header"><h2 class="table-card-title" id="inventory-check-items">Danh sách hàng hóa cần kiểm kê</h2></header>
+          <p class="px-4 py-3 text-xs text-slate-600">Tồn hệ thống được chốt lúc <time datetime="<?= $escape(str_replace(' ', 'T', $snapshot['taken_at'])) ?>"><?= $escape(date('d/m/Y H:i', strtotime($snapshot['taken_at']))) ?></time>.</p>
+          <form method="post" action="<?= $escape($formUrl) ?>" id="inventory-create-form">
+            <input type="hidden" name="action" value="submit_audit">
+            <input type="hidden" name="csrf_token" value="<?= $escape($csrf) ?>">
+            <input type="hidden" name="plan_id" value="<?= $escape($code) ?>">
+            <input type="hidden" name="snapshot_token" value="<?= $escape($snapshot['token']) ?>">
+            <div class="overflow-x-auto">
+              <table class="custom-table min-w-[790px]">
+                <thead><tr>
+                  <th scope="col">STT</th><th scope="col">Mã hàng hóa</th><th scope="col">Tên hàng hóa</th>
+                  <th scope="col">Mã lô</th><th scope="col">ĐVT</th><th scope="col" class="text-right">Tồn hệ thống</th>
+                  <th scope="col" class="text-right">Số lượng thực tế</th><th scope="col" class="text-right">Chênh lệch</th>
+                </tr></thead>
+                <tbody>
+                  <?php $entered = $matched = $changed = 0; foreach ($items as $index => $item):
+                      $lot = $item['MaLo'];
+                      $system = (int)$item['TonHeThong'];
+                      $value = $text($quantities[$lot] ?? null);
+                      $valid = inventoryActualQuantity($value);
+                      $difference = $valid === null ? null : $valid - $system;
+                      $entered += (int)($difference !== null);
+                      $matched += (int)($difference === 0);
+                      $changed += (int)($difference !== null && $difference !== 0);
+                  ?>
+                    <tr data-inventory-item data-system-stock="<?= $system ?>">
+                      <td><?= $index + 1 ?></td><td><?= $escape($item['MaHangHoa']) ?></td><td><?= $escape($item['TenHangHoa']) ?></td>
+                      <td class="whitespace-nowrap"><?= $escape($lot) ?></td><td><?= $escape($item['DonViTinh']) ?></td><td class="text-right tabular-nums"><?= $number($system) ?></td>
+                      <td class="text-right">
+                        <input type="number" name="qty[<?= $escape($lot) ?>]" value="<?= $escape($value) ?>" min="0" max="<?= INVENTORY_MAX_QUANTITY ?>" step="1" required inputmode="numeric" data-inventory-quantity
+                               class="w-28 rounded border border-slate-300 px-2 py-1.5 text-right tabular-nums aria-[invalid=true]:border-red-600"
+                               aria-label="<?= $escape('Số lượng thực tế của lô ' . $lot) ?>" aria-describedby="inventory-quantity-hint" <?= in_array($lot, $invalidLots, true) ? 'aria-invalid="true"' : '' ?>>
+                      </td>
+                      <td class="text-right tabular-nums <?= $difference > 0 ? 'text-green-700' : ($difference < 0 ? 'text-red-700' : 'text-slate-500') ?>" data-inventory-difference><?= $difference === null ? '—' : (($difference > 0 ? '+' : '') . $number($difference)) ?></td>
+                    </tr>
+                  <?php endforeach; ?>
+                </tbody>
+              </table>
+            </div>
+            <p class="px-4 py-3 text-xs text-slate-600" id="inventory-quantity-hint">Nhập số nguyên không âm cho tất cả các lô.</p>
+            <dl class="grid gap-2.5 px-4 pb-4 sm:grid-cols-3" aria-live="polite">
+              <?php foreach (['filled' => ['Đã nhập', $entered . '/' . count($items)], 'matched' => ['Khớp tồn', $matched], 'changed' => ['Có chênh lệch', $changed]] as $key => [$label, $value]): ?>
+                <div class="rounded border border-slate-200 bg-slate-50 px-3 py-2">
+                  <dt class="text-xs text-slate-600"><?= $escape($label) ?></dt><dd class="mt-0.5 text-lg font-medium text-[#1565C0]" data-inventory-summary="<?= $key ?>"><?= $escape($value) ?></dd>
+                </div>
+              <?php endforeach; ?>
+            </dl>
+            <label class="grid gap-1 px-4 pb-4 text-xs text-slate-600">
+              Ghi chú
+              <textarea name="ghi_chu" maxlength="2000" rows="2" class="rounded border border-slate-300 px-2.5 py-2 text-[13px] text-slate-800"><?= $escape($note) ?></textarea>
+            </label>
+            <p class="px-4 pb-3 text-sm text-red-700" role="alert" id="inventory-validation" hidden></p>
+            <footer class="flex flex-wrap justify-end gap-2 border-t border-slate-200 px-4 py-3">
+              <a class="btn-secondary" href="<?= $escape($listUrl) ?>" data-inventory-leave>Hủy</a>
+              <button type="submit" class="btn-primary"><i class="fa-solid fa-clipboard-check" aria-hidden="true"></i> Lập biên bản kiểm kê</button>
+            </footer>
+          </form>
+        </section>
+        <dialog id="inventory-confirm" aria-labelledby="inventory-confirm-title" class="fixed inset-0 m-auto max-h-[90vh] w-[92vw] max-w-lg overflow-y-auto rounded-md border border-slate-300 bg-white p-0 shadow-lg backdrop:bg-slate-900/50">
+          <header class="table-card-header bg-[#1565C0]"><h2 class="table-card-title !text-white" id="inventory-confirm-title">Xác nhận lập biên bản kiểm kê</h2></header>
+          <div class="grid gap-3 p-4 text-sm">
+            <p>Kế hoạch <?= $escape($code) ?></p>
+            <dl class="grid grid-cols-2 gap-2.5">
+              <div class="rounded border border-slate-200 bg-slate-50 p-2"><dt class="text-xs text-slate-600">Kho kiểm kê</dt><dd><?= $escape($plan['TenKho']) ?></dd></div>
+              <div class="rounded border border-slate-200 bg-slate-50 p-2"><dt class="text-xs text-slate-600">Số lô</dt><dd><?= count($items) ?></dd></div>
+              <div class="rounded border border-slate-200 bg-slate-50 p-2"><dt class="text-xs text-slate-600">Khớp tồn</dt><dd id="inventory-confirm-matched"></dd></div>
+              <div class="rounded border border-slate-200 bg-slate-50 p-2"><dt class="text-xs text-slate-600">Có chênh lệch</dt><dd id="inventory-confirm-changed"></dd></div>
+            </dl>
+          </div>
+          <footer class="flex flex-wrap justify-end gap-2 border-t border-slate-200 p-4">
+            <button type="button" class="btn-secondary" id="inventory-confirm-back" autofocus>Quay lại</button>
+            <button type="button" class="btn-primary" id="inventory-confirm-save">Xác nhận lập biên bản</button>
+          </footer>
+        </dialog>
+      <?php endif; ?>
     <?php endif; ?>
-
   </main>
 </div>
-
-<script>
-  // Quản lý dropdown user
-  const drop = document.getElementById('userDrop');
-  function toggleDrop() {
-    drop.style.display = drop.style.display === 'none' || drop.style.display === '' ? 'block' : 'none';
-  }
-  document.addEventListener('click', (e) => {
-    if (drop && !document.getElementById('userDropWrap').contains(e.target)) {
-      drop.style.display = 'none';
-    }
-  });
-
-  function toggleSidebar() {
-    document.getElementById('sidebar').classList.toggle('open');
-    document.getElementById('overlay').classList.toggle('open');
-  }
-  function closeSidebar() {
-    document.getElementById('sidebar').classList.remove('open');
-    document.getElementById('overlay').classList.remove('open');
-  }
-
-  // Realtime calculation for Form
-  function updateRowDiff(idx) {
-    const input = document.getElementById('qty_' + idx);
-    const diffEl = document.getElementById('diff_' + idx);
-    if (!input || !diffEl) return;
-
-    input.classList.remove('border-red-500', 'bg-red-50');
-    const alertBox = document.getElementById('validationAlert');
-    if (alertBox) alertBox.classList.add('hidden');
-
-    const valStr = input.value.trim();
-    if (valStr === '' || isNaN(valStr) || Number(valStr) < 0 || !Number.isInteger(Number(valStr))) {
-      diffEl.innerHTML = '—';
-      diffEl.className = 'diff-zero';
-    } else {
-      const actual = parseInt(valStr, 10);
-      const system = parseInt(input.getAttribute('data-system'), 10);
-      const diff = actual - system;
-
-      if (diff < 0) {
-        diffEl.innerHTML = `<span class="diff-neg"><i class="fa-solid fa-arrow-down text-[10px]"></i> ${diff.toLocaleString('vi-VN')}</span>`;
-      } else if (diff > 0) {
-        diffEl.innerHTML = `<span class="diff-pos"><i class="fa-solid fa-arrow-up text-[10px]"></i> +${diff.toLocaleString('vi-VN')}</span>`;
-      } else {
-        diffEl.innerHTML = `<span class="diff-zero">0 (Khớp)</span>`;
-      }
-    }
-    recalculateStats();
-  }
-
-  function recalculateStats() {
-    const inputs = document.querySelectorAll('.qty-input');
-    let missing = 0, matched = 0, surplus = 0;
-
-    inputs.forEach(inp => {
-      const valStr = inp.value.trim();
-      if (valStr !== '' && !isNaN(valStr) && Number(valStr) >= 0) {
-        const actual = parseInt(valStr, 10);
-        const system = parseInt(inp.getAttribute('data-system'), 10);
-        const diff = actual - system;
-        if (diff < 0) missing++;
-        else if (diff > 0) surplus++;
-        else matched++;
-      }
-    });
-
-    const elMissing = document.getElementById('statMissing');
-    const elMatched = document.getElementById('statMatched');
-    const elSurplus = document.getElementById('statSurplus');
-
-    if (elMissing) elMissing.textContent = missing;
-    if (elMatched) elMatched.textContent = matched;
-    if (elSurplus) elSurplus.textContent = surplus;
-  }
-
-  function validateBeforeSubmit() {
-    const inputs = document.querySelectorAll('.qty-input');
-    const alertBox = document.getElementById('validationAlert');
-    const msgEl = document.getElementById('validationMsg');
-    let invalidInput = null;
-
-    for (let inp of inputs) {
-      const val = inp.value.trim();
-      if (val === '' || isNaN(val) || Number(val) < 0 || !Number.isInteger(Number(val))) {
-        inp.classList.add('border-red-500', 'bg-red-50');
-        if (!invalidInput) invalidInput = inp;
-      }
-    }
-
-    if (invalidInput) {
-      if (alertBox && msgEl) {
-        msgEl.textContent = 'Vui lòng nhập đầy đủ số lượng thực tế là số nguyên không âm cho tất cả lô hàng (có thể nhập 0).';
-        alertBox.classList.remove('hidden');
-      }
-      invalidInput.focus();
-      return false;
-    }
-
-    const btn = document.getElementById('btnSubmit');
-    if (btn) {
-      btn.disabled = true;
-      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-1.5"></i> Đang xử lý lưu...';
-    }
-    return true;
-  }
-</script>
 </body>
 </html>
-

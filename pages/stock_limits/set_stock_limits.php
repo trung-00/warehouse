@@ -5,7 +5,7 @@ requireLogin();
 $user = getCurrentUser();
 // Chỉ quản lý kho được mở trang định mức tồn kho.
 if (($user['role'] ?? '') !== 'manager') {
-    header('Location: /warehouse/pages/dashboard.php');
+    header('Location: ' . appUrl('/pages/dashboard.php'));
     exit;
 }
 
@@ -18,19 +18,21 @@ $warehousesData = [];
 try {
     $db = getDB();
     $notifStmt = $db->prepare("
-        SELECT * FROM notifications
-        WHERE recipient_role = ? OR recipient_id = ?
-        ORDER BY created_at DESC LIMIT 5
+        SELECT ma_thong_bao AS id, vai_tro_nhan AS recipient_role, ma_nguoi_nhan AS recipient_id,
+               ma_su_co AS incident_id, tieu_de AS title, noi_dung AS message, da_doc AS is_read, ngay_tao AS created_at
+        FROM notifications
+        WHERE vai_tro_nhan = ? OR ma_nguoi_nhan = ?
+        ORDER BY ngay_tao DESC LIMIT 5
     ");
     $notifStmt->execute([$user['role'], $user['id']]);
     $notifications = $notifStmt->fetchAll();
 
     // Lấy danh sách kho dùng để chia hàng hóa thành từng nhóm khi hiển thị.
     $whRows = $db->query("
-        SELECT id, name, type
+        SELECT ma_kho AS id, ten_kho AS name, loai_kho AS type
         FROM warehouses
-        WHERE type IN ('nguyen_lieu', 'thanh_pham')
-        ORDER BY type ASC, id ASC
+        WHERE loai_kho IN ('nguyen_lieu', 'thanh_pham')
+        ORDER BY loai_kho ASC, ma_kho ASC
     ")->fetchAll(PDO::FETCH_ASSOC);
 
     $itemStmt = $db->prepare("
@@ -44,9 +46,9 @@ try {
             DATE_FORMAT(MIN(l.NgaySanXuat), '%d/%m/%Y') AS nsx,
             DATE_FORMAT(MIN(l.HanSuDung), '%d/%m/%Y') AS hsd,
             DATEDIFF(MIN(l.HanSuDung), CURDATE()) AS days_left
-        FROM tonkho t
-        INNER JOIN hanghoa h ON t.MaHangHoa = h.MaHangHoa
-        LEFT JOIN lohang l ON l.MaKho = t.MaKho AND l.MaHangHoa = t.MaHangHoa AND l.SoLuongTon > 0
+        FROM TONKHO t
+        INNER JOIN HANGHOA h ON t.MaHangHoa = h.MaHangHoa
+        LEFT JOIN LOHANG l ON l.MaKho = t.MaKho AND l.MaHangHoa = t.MaHangHoa AND l.SoLuongTon > 0
         WHERE t.MaKho = ?
         GROUP BY t.MaHangHoa, h.TenHangHoa, h.DonViTinh, t.SoLuongTon, t.TonToiThieu, t.TonToiDa
         ORDER BY t.MaHangHoa ASC
@@ -92,7 +94,7 @@ try {
   <title>Thiết lập định mức tồn kho — Quản Lý Kho</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-  <link rel="stylesheet" href="/warehouse/assets/css/dashboard.css">
+  <link rel="stylesheet" href="<?= appUrl('/assets/css/dashboard.css') ?>">
   <style>
     .sl-crumb {
       padding: 14px 18px 0;
@@ -129,7 +131,7 @@ try {
     .sl-form h2 {
       margin: 0 0 16px;
       font-size: 16px;
-      font-weight: 700;
+      font-weight: 600;
       color: var(--bd-text);
     }
     .sl-info {
@@ -273,7 +275,7 @@ try {
         <div class="amis-toolbar-left">
           <div class="amis-search-box">
             <i class="fa-solid fa-magnifying-glass"></i>
-            <input type="text" class="amis-search-input" id="slQ" placeholder="Tìm kho..." value="${esc(q)}">
+            <input type="text" class="amis-search-input" id="slQ" aria-label="Tìm kho" value="${esc(q)}">
           </div>
           <select id="slLf" class="amis-filter-select">
             <option value="all">Loại kho: Tất cả</option>
@@ -318,6 +320,7 @@ try {
     document.getElementById('slLf').onchange = (e) => {
       loaiF = e.target.value;
       viewKho();
+      document.getElementById('slLf').focus();
     };
     app.querySelectorAll('tr[data-k]').forEach((r) => {
       r.onclick = () => {
@@ -392,11 +395,11 @@ try {
         </div>
         <div class="sl-fld">
           <label for="slMn">Mức tồn kho tối thiểu</label>
-          <input id="slMn" class="form-control" inputmode="decimal" value="${it.min ?? ''}" placeholder="Nhập mức tối thiểu">
+          <input id="slMn" class="form-control" inputmode="decimal" value="${it.min ?? ''}">
         </div>
         <div class="sl-fld">
           <label for="slMx">Mức tồn kho tối đa</label>
-          <input id="slMx" class="form-control" inputmode="decimal" value="${it.max ?? ''}" placeholder="Nhập mức tối đa">
+          <input id="slMx" class="form-control" inputmode="decimal" value="${it.max ?? ''}">
         </div>
         <div class="sl-msg" id="slMsg"></div>
         <div class="sl-act">
@@ -442,7 +445,7 @@ try {
         `Lưu mức tối thiểu ${fmt(+a)} và mức tối đa ${fmt(+b)} (${it.dvt}) cho "${it.ten}" tại ${khoSel.ten}?`,
         'Xác nhận lưu',
         async () => {
-          const res = await fetch('/warehouse/api/stock_limits.php', {
+          const res = await fetch(<?= json_encode(appUrl('/api/stock_limits.php')) ?>, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
             body: JSON.stringify({
@@ -529,7 +532,7 @@ try {
     } else if (khoSel) {
       viewKho();
     } else {
-      window.location.href = '/warehouse/pages/dashboard.php';
+      window.location.href = <?= json_encode(appUrl('/pages/dashboard.php')) ?>;
     }
   }
 

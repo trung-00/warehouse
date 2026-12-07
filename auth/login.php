@@ -14,22 +14,24 @@ $username_val = '';
 
 // Tương tự form trong insert.php: khi phương thức là POST, lấy dữ liệu nhập từ $_POST.
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $username = trim($_POST['username'] ?? '');
-    $password = $_POST['password']      ?? '';
+    $username = is_string($_POST['username'] ?? null) ? trim($_POST['username']) : '';
+    $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
     $username_val = htmlspecialchars($username);
 
     // Nếu thiếu thông tin, tạo thông báo lỗi trước khi truy vấn MySQL.
-    if (empty($username) || empty($password)) {
+    if ($username === '' || $password === '') {
         $error = 'Vui lòng nhập đầy đủ thông tin đăng nhập.';
     } else {
         try {
             $db   = getDB();
             // Chuẩn bị câu SQL tìm tài khoản theo tên đăng nhập; giá trị được truyền khi execute().
             $stmt = $db->prepare("
-                SELECT u.*, w.name AS warehouse_name 
+                SELECT u.ma_tai_khoan AS id, u.ten_nhan_vien AS full_name, u.ten_dang_nhap AS username,
+                       u.mat_khau AS password, u.vai_tro AS role, u.ma_kho AS warehouse_id,
+                       w.ten_kho AS warehouse_name
                 FROM users u 
-                LEFT JOIN warehouses w ON u.warehouse_id = w.id 
-                WHERE u.username = ? AND u.is_active = 1
+                LEFT JOIN warehouses w ON u.ma_kho = w.ma_kho
+                WHERE u.ten_dang_nhap = ? AND u.dang_hoat_dong = 1 AND u.vai_tro <> 'purchaser'
             ");
             $stmt->execute([$username]);
             $user = $stmt->fetch();
@@ -62,13 +64,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   <title>Đăng nhập — Hệ Thống Quản Lý Kho</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-  <link rel="stylesheet" href="/warehouse/assets/css/login.css">
+  <link rel="stylesheet" href="<?= appUrl('/assets/css/login.css') ?>">
 </head>
 <body class="min-h-screen flex items-center justify-center bg-[#F1F5F9] text-[#1E293B]">
 
   <div class="w-full max-w-sm mx-4 py-8">
 
-    <h1 class="text-2xl font-extrabold tracking-tight text-center mb-4 text-[#1E293B]">Login</h1>
+    <h1 class="text-2xl font-semibold tracking-tight text-center mb-4 text-[#1E293B]">Login</h1>
 
     <!-- Khung Form Đăng nhập -->
     <div class="bd-card p-7">
@@ -91,7 +93,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
               <i class="fa-regular fa-user text-sm text-[#64748B]"></i>
             </span>
             <input type="text" name="username" value="<?= $username_val ?>"
-                   placeholder="Nhập tên đăng nhập"
                    class="kv-input" required autofocus>
           </div>
         </div>
@@ -104,7 +105,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
               <i class="fa-solid fa-lock text-sm text-[#64748B]"></i>
             </span>
             <input type="password" id="pwd" name="password"
-                   placeholder="Nhập mật khẩu"
                    class="kv-input pr-10" required>
             <button type="button" id="togglePwd"
                     class="absolute inset-y-0 right-0 flex items-center pr-3 text-[#64748B] hover:text-[#1565C0] transition-colors">

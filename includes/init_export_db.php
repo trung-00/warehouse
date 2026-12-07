@@ -63,7 +63,7 @@ function checkAndInitExportTables() {
                 MaPhieuYeuCau VARCHAR(30) PRIMARY KEY,
                 LoaiYeuCau VARCHAR(50) NOT NULL DEFAULT 'Xuất kho',
                 NgayYeuCau DATETIME NOT NULL,
-                BoPhanGui VARCHAR(100) NOT NULL,
+                BoPhanGui VARCHAR(100) NOT NULL DEFAULT 'Xưởng sản xuất',
                 TrangThaiYeuCau ENUM('Chờ duyệt', 'Đã duyệt', 'Từ chối') NOT NULL DEFAULT 'Chờ duyệt',
                 MaKho VARCHAR(20) NOT NULL,
                 FOREIGN KEY (MaKho) REFERENCES KHO(MaKho) ON DELETE RESTRICT,
@@ -111,46 +111,45 @@ function checkAndInitExportTables() {
             ON DUPLICATE KEY UPDATE TenKho = VALUES(TenKho);
 
             INSERT INTO HANGHOA (MaHangHoa, TenHangHoa, DonViTinh, LoaiHang) VALUES
-            ('HH001', 'Nước lọc 500ml', 'Chai', 'Thành phẩm'),
-            ('HH002', 'Nước ngọt Cola 330ml', 'Lon', 'Thành phẩm'),
-            ('HH003', 'Nước lọc 1.5L', 'Chai', 'Thành phẩm')
+            ('TP101', 'Nước lọc 500ml', 'Chai', 'Thành phẩm'),
+            ('TP102', 'Nước ngọt Cola 330ml', 'Lon', 'Thành phẩm'),
+            ('TP103', 'Nước lọc 1.5L', 'Chai', 'Thành phẩm')
             ON DUPLICATE KEY UPDATE TenHangHoa = VALUES(TenHangHoa);
 
             INSERT INTO KELUUTRU (MaKe, TenKe, MaKho, ViTri) VALUES
-            ('KE01', 'Kệ A1 - Tầng 1', 'KTP01', 'Khu A Dãy 1'),
-            ('KE02', 'Kệ A2 - Tầng 2', 'KTP01', 'Khu A Dãy 2'),
-            ('KE03', 'Kệ B1 - Tầng 1', 'KTP01', 'Khu B Dãy 1')
+            ('KE001', 'Kệ A1 - Tầng 1', 'KTP01', 'Khu A Dãy 1'),
+            ('KE002', 'Kệ A2 - Tầng 2', 'KTP01', 'Khu A Dãy 2'),
+            ('KE003', 'Kệ B1 - Tầng 1', 'KTP01', 'Khu B Dãy 1')
             ON DUPLICATE KEY UPDATE TenKe = VALUES(TenKe);
 
             INSERT INTO LOHANG (MaLo, MaHangHoa, NgayNhap, HanSuDung, SoLuongTon, MaKho, MaKe) VALUES
-            ('LO001', 'HH001', '2026-09-01 08:00:00', '2027-03-01', 60, 'KTP01', 'KE01'),
-            ('LO002', 'HH002', '2026-09-15 08:00:00', '2027-04-01', 100, 'KTP01', 'KE02'),
-            ('LO003', 'HH003', '2026-09-25 08:00:00', '2027-06-01', 200, 'KTP01', 'KE03'),
-            ('LO004', 'HH001', '2026-09-10 09:00:00', '2027-05-01', 100, 'KTP01', 'KE01'),
-            ('LO005', 'HH002', '2026-09-20 10:00:00', '2027-07-01', 20, 'KTP01', 'KE02')
+            ('LTP001', 'TP101', '2026-09-01 08:00:00', '2027-03-01', 60, 'KTP01', 'KE001'),
+            ('LTP002', 'TP102', '2026-09-15 08:00:00', '2027-04-01', 100, 'KTP01', 'KE002'),
+            ('LTP003', 'TP103', '2026-09-25 08:00:00', '2027-06-01', 200, 'KTP01', 'KE003'),
+            ('LTP004', 'TP101', '2026-09-10 09:00:00', '2027-05-01', 100, 'KTP01', 'KE001'),
+            ('LTP005', 'TP102', '2026-09-20 10:00:00', '2027-07-01', 20, 'KTP01', 'KE002')
             ON DUPLICATE KEY UPDATE SoLuongTon = VALUES(SoLuongTon);
 
             INSERT INTO TONKHO (MaKho, MaHangHoa, SoLuongTon) VALUES
-            ('KTP01', 'HH001', 160),
-            ('KTP01', 'HH002', 120),
-            ('KTP01', 'HH003', 200)
+            ('KTP01', 'TP101', 160),
+            ('KTP01', 'TP102', 120),
+            ('KTP01', 'TP103', 200)
             ON DUPLICATE KEY UPDATE SoLuongTon = VALUES(SoLuongTon);
 
             INSERT INTO PHIEUYEUCAUKHO (MaPhieuYeuCau, LoaiYeuCau, NgayYeuCau, BoPhanGui, TrangThaiYeuCau, MaKho) VALUES
-            ('YCX001', 'Xuất kho', '2026-10-28 08:30:00', 'Bộ phận Bán hàng', 'Đã duyệt', 'KTP01'),
-            ('YCX002', 'Xuất kho', '2026-10-29 09:15:00', 'Bộ phận Bán hàng', 'Chờ duyệt', 'KTP01'),
-            ('YCX003', 'Xuất kho', '2026-10-30 10:00:00', 'Bộ phận Sản xuất', 'Từ chối', 'KTP01'),
-            ('YCX004', 'Xuất kho', '2026-10-31 14:20:00', 'Bộ phận Bán hàng', 'Đã duyệt', 'KTP01'),
-            ('YCX005', 'Xuất kho', '2026-11-01 08:45:00', 'Bộ phận Phân phối', 'Đã duyệt', 'KTP01')
+            ('YCX001', 'Xuất kho', '2026-10-28 08:30:00', 'Xưởng sản xuất', 'Đã duyệt', 'KTP01'),
+            ('YCX002', 'Xuất kho', '2026-10-29 09:15:00', 'Xưởng sản xuất', 'Chờ duyệt', 'KTP01'),
+            ('YCX003', 'Xuất kho', '2026-10-30 10:00:00', 'Xưởng sản xuất', 'Từ chối', 'KTP01'),
+            ('YCX004', 'Xuất kho', '2026-10-31 14:20:00', 'Xưởng sản xuất', 'Đã duyệt', 'KTP01'),
+            ('YCX005', 'Xuất kho', '2026-11-01 08:45:00', 'Xưởng sản xuất', 'Đã duyệt', 'KTP01')
             ON DUPLICATE KEY UPDATE TrangThaiYeuCau = VALUES(TrangThaiYeuCau);
 
             INSERT INTO CHITIETPHIEUYEUCAUKHO (MaPhieuYeuCau, MaHangHoa, SoLuongYeuCau) VALUES
-            ('YCX001', 'HH001', 100),
-            ('YCX002', 'HH002', 80),
-            ('YCX003', 'HH003', 150),
-            ('YCX004', 'HH002', 50),
-            ('YCX005', 'HH003', 80)
-            ON DUPLICATE KEY UPDATE SoLuongYeuCau = VALUES(SoLuongYeuCau);
+            ('YCX001', 'TP101', 100),
+            ('YCX002', 'TP102', 80),
+            ('YCX003', 'TP103', 150),
+            ('YCX004', 'TP102', 50),
+            ('YCX005', 'TP103', 80)
             ON DUPLICATE KEY UPDATE SoLuongYeuCau = VALUES(SoLuongYeuCau);
             ";
 

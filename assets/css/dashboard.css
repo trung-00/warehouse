@@ -74,7 +74,7 @@ body {
   align-items: center;
   gap: 8px;
   font-size: 18px;
-  font-weight: bold;
+  font-weight: 600;
   color: var(--bd-primary);
   min-width: 180px;
   white-space: nowrap;
@@ -88,7 +88,7 @@ body {
 .breadcrumb-label {
   color: var(--bd-text);
   font-size: 13px;
-  font-weight: bold;
+  font-weight: 500;
 }
 
 /* Thanh tìm kiếm trên topbar */
@@ -187,7 +187,7 @@ body {
   font-size: 13px;
   color: var(--bd-danger);
   text-decoration: none;
-  font-weight: bold;
+  font-weight: 500;
 }
 
 .user-drop-logout:hover {
@@ -225,7 +225,7 @@ body {
 .nav-section {
   padding: 12px 8px 5px;
   font-size: 11px;
-  font-weight: bold;
+  font-weight: 500;
   letter-spacing: 0.04em;
   color: #94a3b8;
   text-transform: uppercase;
@@ -239,16 +239,25 @@ body {
   margin-bottom: 4px;
   font-size: 12.5px;
   color: #cbd5e1;
-  border-radius: 4px;
+  border-radius: 7px;
   cursor: pointer;
   text-decoration: none;
   transition: background-color 0.15s, color 0.15s;
 }
 
-.nav-item:hover,
+.nav-item:hover {
+  background: #2d3c52;
+  color: #fff;
+}
+
 .nav-item.active {
   background: var(--bd-primary);
   color: #FFFFFF;
+}
+
+.nav-item:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: -2px;
 }
 
 .nav-group-toggle {
@@ -259,8 +268,15 @@ body {
   font-family: inherit;
 }
 
-.nav-group-toggle::-webkit-details-marker {
-  display: none;
+.nav-group-toggle.nav-group-current,
+.nav-group-toggle[aria-expanded="true"] {
+  background: #2d3c52;
+  color: #fff;
+}
+
+.nav-group-toggle[aria-expanded="true"] .nav-arrow {
+  color: #93c5fd;
+  transform: translateX(2px);
 }
 
 .nav-arrow {
@@ -269,21 +285,40 @@ body {
   transition: transform 0.18s ease;
 }
 
-.nav-group[open] .nav-arrow {
-  transform: rotate(90deg);
+.nav-submenu {
+  position: absolute;
+  top: 10px;
+  left: calc(100% + 8px);
+  z-index: 1;
+  width: 228px;
+  max-height: calc(100% - 20px);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--bd-border);
+  border-radius: 9px;
+  background: var(--bd-surface);
+  box-shadow: 0 8px 24px rgb(15 23 42 / 22%);
 }
 
-.nav-submenu {
-  padding-left: 16px;
+.nav-submenu[hidden] {
+  display: none;
 }
 
 .nav-subitem {
-  padding: 8px 9px;
-  font-size: 12px;
+  min-height: 40px;
+  margin: 0;
+  padding: 9px 10px;
+  color: var(--bd-text);
+}
+
+.nav-subitem:hover,
+.nav-subitem.active {
+  background: #eaf3ff;
+  color: var(--bd-primary-hover);
 }
 
 .nav-item.active {
-  font-weight: bold;
+  font-weight: 500;
 }
 
 .nav-item i {
@@ -296,6 +331,12 @@ body {
 .nav-item:hover i,
 .nav-item.active i {
   color: #FFFFFF;
+}
+
+.nav-subitem i,
+.nav-subitem:hover i,
+.nav-subitem.active i {
+  color: var(--bd-primary);
 }
 
 .sidebar-footer {
@@ -380,7 +421,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-weight: bold;
+  font-weight: 500;
 }
 
 .banner-greeting {
@@ -392,7 +433,7 @@ body {
 .banner-name {
   color: var(--bd-text);
   font-size: 18px;
-  font-weight: bold;
+  font-weight: 600;
   margin: 0 0 4px;
 }
 
@@ -434,14 +475,14 @@ body {
 
 .info-card-label {
   font-size: 11px;
-  font-weight: bold;
+  font-weight: 500;
   color: var(--bd-text-muted);
   text-transform: uppercase;
 }
 
 .info-card-val {
   font-size: 17px;
-  font-weight: bold;
+  font-weight: 600;
   color: var(--bd-text);
   margin: 0 0 4px;
 }
@@ -468,7 +509,7 @@ body {
 
 .action-title {
   font-size: 15px;
-  font-weight: bold;
+  font-weight: 600;
   color: var(--bd-text);
   margin: 0 0 4px;
   display: flex;
@@ -490,7 +531,7 @@ body {
   color: #FFFFFF;
   border-radius: 4px;
   font-size: 12.5px;
-  font-weight: bold;
+  font-weight: 500;
   border: none;
   cursor: pointer;
   display: inline-flex;
@@ -519,7 +560,7 @@ body {
 .dashboard-footer a {
   color: var(--bd-primary);
   text-decoration: none;
-  font-weight: bold;
+  font-weight: 500;
 }
 
 /* ─────────────────────────────────────────
@@ -528,7 +569,7 @@ body {
 .kv-avatar {
   background: var(--bd-primary);
   color: #FFFFFF;
-  font-weight: bold;
+  font-weight: 500;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -542,7 +583,7 @@ body {
   padding: 2px 8px;
   border-radius: 4px;
   font-size: 11px;
-  font-weight: bold;
+  font-weight: 500;
 }
 
 .badge-role-manager {
@@ -552,7 +593,7 @@ body {
   padding: 2px 8px;
   border-radius: 4px;
   font-size: 11px;
-  font-weight: bold;
+  font-weight: 500;
 }
 
 .badge-role-staff {
@@ -562,7 +603,7 @@ body {
   padding: 2px 8px;
   border-radius: 4px;
   font-size: 11px;
-  font-weight: bold;
+  font-weight: 500;
 }
 
 .badge-role-director {
@@ -572,7 +613,7 @@ body {
   padding: 2px 8px;
   border-radius: 4px;
   font-size: 11px;
-  font-weight: bold;
+  font-weight: 500;
 }
 
 .badge-role-stocktaking {
@@ -582,7 +623,7 @@ body {
   padding: 2px 8px;
   border-radius: 4px;
   font-size: 11px;
-  font-weight: bold;
+  font-weight: 500;
 }
 
 /* Status Badges */
@@ -593,7 +634,7 @@ body {
   padding: 3px 8px;
   border-radius: 4px;
   font-size: 11.5px;
-  font-weight: bold;
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -655,13 +696,13 @@ body {
 
 .amis-tab.active {
   color: var(--bd-primary);
-  font-weight: bold;
+  font-weight: 500;
   border-bottom-color: var(--bd-primary);
 }
 
 .amis-tab-count {
   font-size: 11px;
-  font-weight: bold;
+  font-weight: 500;
   padding: 1px 6px;
   border-radius: 10px;
   background: var(--bd-bg);
@@ -793,7 +834,7 @@ body {
 
 .table-card-title {
   font-size: 14px;
-  font-weight: bold;
+  font-weight: 600;
   color: var(--bd-text);
   display: flex;
   align-items: center;
@@ -810,7 +851,7 @@ body {
 .custom-table th {
   background: #f8fafc;
   color: var(--bd-text);
-  font-weight: bold;
+  font-weight: 600;
   font-size: 12px;
   padding: 12px 9px;
   border-top: 1px solid var(--bd-border);
@@ -841,7 +882,7 @@ body {
 .form-label {
   display: block;
   font-size: 12.5px;
-  font-weight: bold;
+  font-weight: 500;
   color: var(--bd-text);
   margin-bottom: 5px;
 }
@@ -886,7 +927,7 @@ body {
   border-radius: 4px;
   padding: 6px 12px;
   font-size: 12px;
-  font-weight: bold;
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -901,7 +942,7 @@ body {
   border-radius: 4px;
   padding: 6px 12px;
   font-size: 12px;
-  font-weight: bold;
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -916,7 +957,7 @@ body {
   padding: 7px 12px;
   border-radius: 4px;
   font-size: 12.5px;
-  font-weight: bold;
+  font-weight: 500;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -967,7 +1008,7 @@ body {
 
 .modal-box-title {
   font-size: 15px;
-  font-weight: bold;
+  font-weight: 600;
   color: var(--bd-text);
   display: flex;
   align-items: center;
@@ -1032,7 +1073,7 @@ body {
 ───────────────────────────────────────── */
 .dash-section-title {
   font-size: 16px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--bd-text);
   margin: 0 0 14px 0;
   letter-spacing: -0.01em;
@@ -1066,7 +1107,7 @@ body {
 
 .dash-card-title {
   font-size: 14.5px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--bd-primary);
   margin: 0;
 }
@@ -1138,7 +1179,7 @@ body {
 
 .dash-table th {
   text-align: left;
-  font-weight: 700;
+  font-weight: 600;
   font-size: 12px;
   color: #334155;
   background: #f4f6f9;
@@ -1245,6 +1286,21 @@ body {
   cursor: wait;
 }
 
+/* Phân cấp chữ dùng chung cho nội dung, tiêu đề và dữ liệu trong bảng. */
+:is(.dashboard-main, .modal-box, .accounts-dialog, .receipt-dialog)
+  :is(.font-bold, .font-extrabold, .font-black, .font-semibold, strong, b) {
+  font-weight: 500;
+}
+
+.dashboard-main :is(h1, h2, h3, h4, .dash-section-title, .dash-card-title, .table-card-title, .action-title) {
+  font-weight: 600;
+}
+
+.dashboard-main :is(.custom-table, .dash-table) td:is(.font-bold, .font-extrabold, .font-black, .font-semibold),
+.dashboard-main :is(.custom-table, .dash-table) td :is(.font-bold, .font-extrabold, .font-black, .font-semibold, strong, b) {
+  font-weight: 400;
+}
+
 /* ─────────────────────────────────────────
    RESPONSIVE
 ───────────────────────────────────────── */
@@ -1263,5 +1319,12 @@ body {
   }
   .dash-cards-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 460px) {
+  .nav-submenu {
+    left: 10px;
+    width: min(228px, calc(100vw - 28px));
   }
 }

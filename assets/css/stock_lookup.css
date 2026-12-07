@@ -1,0 +1,112 @@
+.stock-lookup-filters {
+  display: grid;
+  grid-template-columns: minmax(200px, 1.5fr) minmax(150px, 1fr) minmax(205px, 1fr);
+  align-items: end;
+  gap: 16px;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--bd-border);
+}
+
+.stock-lookup-field {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.stock-lookup-field .form-control {
+  width: 100%;
+  min-height: 40px;
+}
+
+.stock-lookup-search {
+  position: relative;
+}
+
+.stock-lookup-search i {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  color: var(--bd-text-secondary);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.stock-lookup-search input {
+  padding-left: 36px;
+}
+
+.stock-lookup-check {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  gap: 9px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.stock-lookup-check input {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  accent-color: var(--bd-primary);
+}
+
+.stock-lookup-table {
+  table-layout: fixed;
+  min-width: 650px;
+}
+
+.stock-lookup-table td {
+  height: 53px;
+  overflow-wrap: anywhere;
+}
+
+.stock-lookup-table .stock-lookup-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-lookup-table .stock-lookup-positive {
+  color: var(--bd-primary);
+}
+
+.stock-lookup-table .stock-lookup-empty {
+  height: 200px;
+  text-align: center;
+  color: var(--bd-text-secondary);
+}
+
+.stock-lookup-total,
+.stock-lookup-close {
+  padding: 14px 20px;
+  border-top: 1px solid var(--bd-border);
+}
+
+.stock-lookup-total {
+  color: var(--bd-text-secondary);
+  font-size: 14px;
+}
+
+.stock-lookup-close {
+  display: flex;
+  justify-content: flex-end;
+  background: var(--bd-bg);
+}
+
+.stock-lookup-close a {
+  justify-content: center;
+  min-width: 90px;
+}
+
+.stock-lookup-error {
+  margin: 12px 20px;
+  color: var(--bd-danger);
+  font-size: 14px;
+}
+
+@media (max-width: 900px) {
+  .stock-lookup-filters {
+    grid-template-columns: 1fr;
+  }
+}

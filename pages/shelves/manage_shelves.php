@@ -1,11 +1,12 @@
 <?php
 // Trang để quản lý kho tìm kiếm, thêm, cập nhật và xóa kệ.
 require_once __DIR__ . '/../../includes/auth.php';
+require_once __DIR__ . '/../../includes/warehouse_codes.php';
 requireLogin();
 
 // Phân quyền: Quản lý kho là người làm chức năng này
 if (!isManager()) {
-    header('Location: /warehouse/pages/dashboard.php');
+    header('Location: ' . appUrl('/pages/dashboard.php'));
     exit;
 }
 
@@ -26,7 +27,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // 1. THÊM KỆ
     // Đọc dữ liệu biểu mẫu để tạo kệ trong kho đã chọn.
     if ($action === 'create_shelf') {
-        $maKe           = trim($_POST['maKe'] ?? '');
         $tenKe          = trim($_POST['tenKe'] ?? '');
         $maKho          = trim($_POST['maKho'] ?? '');
         $khuVuc         = trim($_POST['khuVuc'] ?? '');
@@ -38,25 +38,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $ghiChu         = trim($_POST['ghiChu'] ?? '');
 
         // Validation
-        if (empty($maKe) || empty($tenKe) || empty($maKho) || empty($khuVuc) || empty($viTri) || empty($loaiKe) || empty($loaiHangPhuHop)) {
+        if (empty($tenKe) || empty($maKho) || empty($khuVuc) || empty($viTri) || empty($loaiKe) || empty($loaiHangPhuHop)) {
             $_SESSION['flash_error'] = 'Vui lòng điền đầy đủ các thông tin bắt buộc.';
         } elseif ($sucChuaToiDa <= 0) {
             $_SESSION['flash_error'] = 'Sức chứa tối đa phải lớn hơn 0.';
         } else {
             // Kiểm tra kho có tồn tại trong hệ thống không
-            $stmtCheckKho = $db->prepare("SELECT id FROM warehouses WHERE id = ?");
+            $stmtCheckKho = $db->prepare("SELECT ma_kho FROM warehouses WHERE ma_kho = ?");
             $stmtCheckKho->execute([$maKho]);
             if (!$stmtCheckKho->fetch()) {
                 $_SESSION['flash_error'] = 'Chỉ được chọn kho tồn tại và đang hoạt động.';
             } else {
-                // Kiểm tra trùng mã kệ
-                $stmtCheckKe = $db->prepare("SELECT maKe FROM Ke WHERE maKe = ?");
-                $stmtCheckKe->execute([$maKe]);
-                if ($stmtCheckKe->fetch()) {
-                    $_SESSION['flash_error'] = "Mã kệ '{$maKe}' đã tồn tại trong hệ thống. Vui lòng nhập mã kệ khác.";
-                } else {
+                // Giữ khóa đến khi ghi xong để hai yêu cầu không nhận cùng một mã.
+                $sequenceLock = "CONCAT('warehouse.shelf.', LEFT(SHA2(DATABASE(), 256), 32))";
+                try {
+                    if ((int)$db->query("SELECT GET_LOCK($sequenceLock, 5)")->fetchColumn() !== 1) {
+                        throw new DomainException('Hệ thống đang cấp mã kệ khác. Vui lòng thử lại.');
+                    }
                     try {
-                        // Sức chứa hiện tại mặc định bằng 0
+                        $last = (int)$db->query("
+                            SELECT GREATEST(
+                                (SELECT COALESCE(MAX(CAST(SUBSTRING(maKe, 3) AS UNSIGNED)), 0)
+                                 FROM Ke WHERE maKe REGEXP '^KE[0-9]{1,18}$'),
+                                (SELECT COALESCE(MAX(CAST(SUBSTRING(MaKe, 3) AS UNSIGNED)), 0)
+                                 FROM KELUUTRU WHERE MaKe REGEXP '^KE[0-9]{1,18}$')
+                            )
+                        ")->fetchColumn();
+                        if ($last >= 999999999999999999) throw new DomainException('Đã hết mã kệ có thể cấp.');
+                        $maKe = warehouseNumberedCode('KE', $last + 1);
                         $stmtInsert = $db->prepare("
                             INSERT INTO Ke (maKe, tenKe, maKho, khuVuc, viTri, loaiKe, sucChuaToiDa, sucChuaHienTai, loaiHangPhuHop, trangThai, ghiChu)
                             VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
@@ -65,13 +74,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $maKe, $tenKe, $maKho, $khuVuc, $viTri, $loaiKe, $sucChuaToiDa, $loaiHangPhuHop, $trangThai, $ghiChu
                         ]);
                         $_SESSION['flash_success'] = "Thêm mới kệ '{$tenKe}' ({$maKe}) thành công!";
-                    } catch (Exception $e) {
-                        $_SESSION['flash_error'] = 'Lỗi hệ thống khi thêm kệ: ' . $e->getMessage();
+                    } finally {
+                        $db->query("SELECT RELEASE_LOCK($sequenceLock)")->closeCursor();
                     }
+                } catch (DomainException $e) {
+                    $_SESSION['flash_error'] = $e->getMessage();
+                } catch (PDOException $e) {
+                    error_log($e->getMessage());
+                    $_SESSION['flash_error'] = 'Không thể thêm kệ. Vui lòng thử lại.';
                 }
             }
         }
-        header('Location: /warehouse/pages/shelves/manage_shelves.php');
+        header('Location: ' . appUrl('/pages/shelves/manage_shelves.php'));
         exit;
     }
 
@@ -119,7 +133,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['flash_error'] = 'Lỗi hệ thống khi cập nhật: ' . $e->getMessage();
             }
         }
-        header('Location: /warehouse/pages/shelves/manage_shelves.php');
+        header('Location: ' . appUrl('/pages/shelves/manage_shelves.php'));
         exit;
     }
 
@@ -147,7 +161,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['flash_error'] = 'Lỗi hệ thống: ' . $e->getMessage();
             }
         }
-        header('Location: /warehouse/pages/shelves/manage_shelves.php');
+        header('Location: ' . appUrl('/pages/shelves/manage_shelves.php'));
         exit;
     }
 }
@@ -188,9 +202,9 @@ if (!empty($filterTrangThai)) {
 }
 
 $sql = "
-    SELECT k.*, w.name AS TenKho
+    SELECT k.*, w.ten_kho AS TenKho
     FROM Ke k
-    LEFT JOIN warehouses w ON k.maKho = w.id
+    LEFT JOIN warehouses w ON k.maKho = w.ma_kho
 ";
 if (!empty($whereClauses)) {
     $sql .= " WHERE " . implode(" AND ", $whereClauses);
@@ -203,7 +217,7 @@ $stmtShelves->execute($params);
 $shelvesList = $stmtShelves->fetchAll();
 
 // Danh sách kho để đổ vào dropdown
-$warehouses = $db->query("SELECT id, name FROM warehouses ORDER BY id ASC")->fetchAll();
+$warehouses = $db->query("SELECT ma_kho AS id, ten_kho AS name FROM warehouses ORDER BY ma_kho ASC")->fetchAll();
 
 // Danh sách khu vực & loại kệ distinct để đổ vào bộ lọc
 $khuVucList = $db->query("SELECT DISTINCT khuVuc FROM Ke ORDER BY khuVuc ASC")->fetchAll(PDO::FETCH_COLUMN);
@@ -217,7 +231,7 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
   <title>Quản lý kệ kho — Quản Lý Kho</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-  <link rel="stylesheet" href="/warehouse/assets/css/dashboard.css">
+  <link rel="stylesheet" href="<?= appUrl('/assets/css/dashboard.css') ?>">
 </head>
 <body>
 
@@ -236,7 +250,7 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
     </button>
 
     <div class="flex items-center gap-1.5 text-sm flex-1 min-w-0">
-      <a href="/warehouse/pages/dashboard.php" class="text-gray-400 hover:text-red-700">
+      <a href="<?= appUrl('/pages/dashboard.php') ?>" class="text-gray-400 hover:text-red-700">
         <i class="fa-solid fa-house text-xs"></i>
       </a>
       <span class="text-gray-400">/</span>
@@ -273,7 +287,7 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
             </div>
           </div>
           <div class="user-drop-body">
-            <a href="/warehouse/auth/logout.php" class="user-drop-logout">
+            <a href="<?= appUrl('/auth/logout.php') ?>" class="user-drop-logout">
               <i class="fa-solid fa-arrow-right-from-bracket text-xs w-4 text-center"></i>
               <span>Đăng xuất</span>
             </a>
@@ -310,7 +324,7 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
         </h3>
       </div>
       <div class="flex items-center gap-2">
-        <button type="button" class="btn-secondary" onclick="window.history.length > 1 ? window.history.back() : (window.location.href='/warehouse/pages/dashboard.php')">
+        <button type="button" class="btn-secondary" onclick="window.history.length > 1 ? window.history.back() : (window.location.href='<?= appUrl('/pages/dashboard.php') ?>')">
           <i class="fa-solid fa-arrow-left text-xs"></i>
           Quay lại
         </button>
@@ -323,12 +337,12 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
 
     <!-- ═══════════════ KHU VỰC TÌM KIẾM & BỘ LỌC ═══════════════ -->
     <section class="table-card p-4 mb-4 bg-white">
-      <form method="GET" action="/warehouse/pages/shelves/manage_shelves.php" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3 items-end text-xs">
+      <form method="GET" action="<?= appUrl('/pages/shelves/manage_shelves.php') ?>" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3 items-end text-xs" data-auto-filter>
         <!-- Tìm kiếm -->
         <div class="md:col-span-2">
-          <label class="font-bold text-gray-700 block mb-1">Tìm kiếm mã / tên kệ:</label>
+          <label for="shelf-search" class="font-bold text-gray-700 block mb-1">Tìm kiếm mã / tên kệ:</label>
           <div class="relative">
-            <input type="text" name="search" value="<?= htmlspecialchars($searchKeyword) ?>" class="form-control pl-8" placeholder="Nhập mã kệ hoặc tên kệ...">
+            <input id="shelf-search" type="text" name="search" value="<?= htmlspecialchars($searchKeyword) ?>" class="form-control pl-8">
             <i class="fa-solid fa-magnifying-glass absolute left-2.5 top-2.5 text-gray-400"></i>
           </div>
         </div>
@@ -372,7 +386,7 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
           </select>
         </div>
 
-        <!-- Lọc theo trạng thái & Nút Lọc -->
+        <!-- Lọc theo trạng thái và đặt lại bộ lọc -->
         <div class="flex items-center gap-1.5">
           <div class="flex-1">
             <label class="font-bold text-gray-700 block mb-1">Trạng thái:</label>
@@ -382,11 +396,8 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
               <option value="Ngừng sử dụng" <?= $filterTrangThai === 'Ngừng sử dụng' ? 'selected' : '' ?>>Ngừng sử dụng</option>
             </select>
           </div>
-          <button type="submit" class="btn-primary" style="padding: 8px 12px; margin-top: 18px;" title="Áp dụng bộ lọc">
-            <i class="fa-solid fa-filter text-xs"></i>
-          </button>
           <?php if (!empty($searchKeyword) || !empty($filterKho) || !empty($filterKhuVuc) || !empty($filterLoaiKe) || !empty($filterTrangThai)): ?>
-            <a href="/warehouse/pages/shelves/manage_shelves.php" class="btn-secondary" style="padding: 8px 12px; margin-top: 18px;" title="Xóa bộ lọc">
+            <a href="<?= appUrl('/pages/shelves/manage_shelves.php') ?>" class="btn-secondary" style="padding: 8px 12px; margin-top: 18px;" title="Xóa bộ lọc">
               <i class="fa-solid fa-rotate-left text-xs"></i>
             </a>
           <?php endif; ?>
@@ -505,20 +516,13 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
       </button>
     </div>
 
-    <form method="POST" action="/warehouse/pages/shelves/manage_shelves.php">
+    <form method="POST" action="<?= appUrl('/pages/shelves/manage_shelves.php') ?>">
       <input type="hidden" name="action" value="create_shelf">
 
       <div class="modal-box-body space-y-3 text-xs">
-        <div class="grid grid-cols-2 gap-3">
-          <div class="form-group">
-            <label class="form-label">Mã kệ <span class="required">*</span></label>
-            <input type="text" name="maKe" class="form-control" placeholder="VD: KTP006" required>
-            <span class="text-[11px] text-gray-500">Không cho phép trùng mã kệ</span>
-          </div>
-          <div class="form-group">
-            <label class="form-label">Tên kệ <span class="required">*</span></label>
-            <input type="text" name="tenKe" class="form-control" placeholder="VD: Kệ nước tăng lực C2" required>
-          </div>
+        <div class="form-group">
+          <label class="form-label" for="create-shelf-name">Tên kệ <span class="required">*</span></label>
+          <input id="create-shelf-name" type="text" name="tenKe" class="form-control" required>
         </div>
 
         <div class="grid grid-cols-3 gap-3">
@@ -535,11 +539,11 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
           </div>
           <div class="form-group">
             <label class="form-label">Khu vực <span class="required">*</span></label>
-            <input type="text" name="khuVuc" class="form-control" placeholder="A, B, C..." required>
+            <input type="text" name="khuVuc" class="form-control" required>
           </div>
           <div class="form-group">
             <label class="form-label">Vị trí <span class="required">*</span></label>
-            <input type="text" name="viTri" class="form-control" placeholder="A-01, B-02..." required>
+            <input type="text" name="viTri" class="form-control" required>
           </div>
         </div>
 
@@ -555,18 +559,18 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
           </div>
           <div class="form-group">
             <label class="form-label">Sức chứa tối đa (kg) <span class="required">*</span></label>
-            <input type="number" step="0.01" min="0.01" name="sucChuaToiDa" class="form-control" placeholder="VD: 1200" required>
+            <input type="number" step="0.01" min="0.01" name="sucChuaToiDa" class="form-control" required>
           </div>
           <div class="form-group">
-            <label class="form-label">Sức chứa hiện tại</label>
-            <input type="text" class="form-control" value="0 kg (Mặc định)" readonly disabled>
+            <p class="form-label">Sức chứa hiện tại</p>
+            <p class="text-sm text-slate-500">0 kg</p>
           </div>
         </div>
 
         <div class="grid grid-cols-2 gap-3">
           <div class="form-group">
             <label class="form-label">Loại hàng phù hợp <span class="required">*</span></label>
-            <input type="text" name="loaiHangPhuHop" class="form-control" placeholder="Nước suối, Nước khoáng..." required>
+            <input type="text" name="loaiHangPhuHop" class="form-control" required>
           </div>
           <div class="form-group">
             <label class="form-label">Trạng thái</label>
@@ -579,7 +583,7 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
 
         <div class="form-group">
           <label class="form-label">Ghi chú</label>
-          <textarea name="ghiChu" rows="2" class="form-control" placeholder="Nhập ghi chú đặc điểm lưu trữ của kệ nếu có..."></textarea>
+          <textarea name="ghiChu" rows="2" class="form-control"></textarea>
         </div>
       </div>
 
@@ -607,20 +611,14 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
       </button>
     </div>
 
-    <form method="POST" action="/warehouse/pages/shelves/manage_shelves.php">
+    <form method="POST" action="<?= appUrl('/pages/shelves/manage_shelves.php') ?>">
       <input type="hidden" name="action" value="update_shelf">
       <input type="hidden" name="maKe" id="edit_maKe">
 
       <div class="modal-box-body space-y-3 text-xs">
-        <div class="grid grid-cols-2 gap-3">
-          <div class="form-group">
-            <label class="form-label">Mã kệ (Không thay đổi)</label>
-            <input type="text" id="edit_display_maKe" class="form-control bg-gray-100 cursor-not-allowed font-bold" readonly disabled>
-          </div>
-          <div class="form-group">
-            <label class="form-label">Tên kệ <span class="required">*</span></label>
-            <input type="text" name="tenKe" id="edit_tenKe" class="form-control" required>
-          </div>
+        <div class="form-group">
+          <label class="form-label" for="edit_tenKe">Tên kệ <span class="required">*</span></label>
+          <input type="text" name="tenKe" id="edit_tenKe" class="form-control" required>
         </div>
 
         <div class="grid grid-cols-3 gap-3">
@@ -710,7 +708,7 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
       </button>
     </div>
 
-    <form method="POST" action="/warehouse/pages/shelves/manage_shelves.php">
+    <form method="POST" action="<?= appUrl('/pages/shelves/manage_shelves.php') ?>">
       <input type="hidden" name="action" value="delete_shelf">
       <input type="hidden" name="maKe" id="delete_maKe">
 
@@ -776,7 +774,6 @@ $loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->
   function openEditShelfModal(shelf) {
     document.getElementById('edit_title_maKe').textContent = shelf.maKe;
     document.getElementById('edit_maKe').value = shelf.maKe;
-    document.getElementById('edit_display_maKe').value = shelf.maKe;
     document.getElementById('edit_tenKe').value = shelf.tenKe;
     document.getElementById('edit_maKho').value = shelf.maKho;
     document.getElementById('edit_khuVuc').value = shelf.khuVuc;

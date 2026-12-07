@@ -1,0 +1,259 @@
+.inbound-heading,
+.inbound-actions,
+.inbound-search-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.inbound-heading,
+.inbound-search-meta {
+  justify-content: space-between;
+}
+
+.inbound-heading,
+.inbound-body,
+.inbound-grid,
+.inbound-filters {
+  padding: 16px;
+}
+
+.inbound-heading .dash-section-title {
+  margin: 0 0 5px;
+}
+
+.inbound-heading p,
+.inbound-muted,
+.inbound-search-meta {
+  color: var(--bd-text-muted);
+  font-size: 13px;
+}
+
+.inbound-page h1 i,
+.inbound-page h2 i,
+.inbound-link {
+  color: var(--bd-primary);
+}
+
+.inbound-link {
+  font-weight: 600;
+}
+
+.inbound-link:hover {
+  text-decoration: underline;
+}
+
+.inbound-grid,
+.inbound-filters,
+.inbound-workspace,
+.inbound-lot-bar {
+  display: grid;
+  gap: 12px;
+}
+
+.inbound-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.inbound-grid-inner {
+  padding: 0;
+}
+
+.inbound-filters {
+  grid-template-columns: minmax(190px, 1.35fr) repeat(4, minmax(110px, 1fr)) auto;
+  align-items: end;
+  border-bottom: 1px solid var(--bd-border);
+}
+
+.inbound-filters label,
+.inbound-grid label,
+.inbound-field {
+  display: block;
+  min-width: 0;
+  color: var(--bd-text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.inbound-page .form-control,
+.inbound-dialog .form-control {
+  display: block;
+  min-height: 36px;
+  margin-top: 4px;
+  font-weight: 400;
+}
+
+.inbound-page select.form-control:not(:disabled) {
+  background: var(--bd-surface);
+  color: var(--bd-text);
+  cursor: pointer;
+}
+
+.inbound-page :is(input[readonly], :disabled),
+.inbound-dialog input[readonly] {
+  background: var(--bd-bg);
+  color: var(--bd-text-muted);
+  cursor: not-allowed;
+}
+
+.inbound-page button:disabled {
+  opacity: .65;
+}
+
+.inbound-workspace {
+  grid-template-columns: minmax(230px, 1fr) minmax(0, 2fr);
+}
+
+.inbound-search-meta,
+.inbound-muted,
+.inbound-lot-dates {
+  margin-top: 10px;
+}
+
+.inbound-results {
+  max-height: 305px;
+  margin-top: 8px;
+  overflow: auto;
+  border: 1px solid var(--bd-border);
+  border-radius: 4px;
+}
+
+.inbound-results button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 62px 1fr;
+  gap: 7px;
+  padding: 9px;
+  border-bottom: 1px solid var(--bd-border);
+  color: var(--bd-text);
+  text-align: left;
+  font-size: 12px;
+}
+
+.inbound-results button:last-child {
+  border-bottom: 0;
+}
+
+.inbound-results button strong {
+  color: var(--bd-primary);
+}
+
+.inbound-results button:hover,
+.inbound-results button[aria-pressed="true"] {
+  background: #eff6ff;
+}
+
+.inbound-results button[aria-pressed="true"] {
+  box-shadow: inset 3px 0 var(--bd-primary);
+}
+
+.inbound-lot-bar {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  margin: 16px 0 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--bd-border);
+}
+
+.inbound-scroll {
+  overflow-x: auto;
+}
+
+.inbound-scroll table {
+  min-width: 725px;
+}
+
+.inbound-scroll .inbound-empty,
+.inbound-empty {
+  padding: 18px 10px;
+  text-align: center;
+  color: var(--bd-text-muted);
+}
+
+.inbound-totals,
+.inbound-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 14px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--bd-border);
+}
+
+.inbound-totals {
+  font-size: 13px;
+}
+
+.inbound-totals strong {
+  margin-left: 4px;
+  color: var(--bd-primary);
+}
+
+.inbound-align-end {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.inbound-alert {
+  margin-bottom: 14px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.inbound-error,
+.inbound-rejected {
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.inbound-success {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.inbound-grid dt {
+  color: var(--bd-text-muted);
+  font-size: 12px;
+}
+
+.inbound-grid dd {
+  margin: 5px 0 0;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.inbound-dialog {
+  width: min(520px, calc(100% - 24px));
+  margin: auto;
+  border: 1px solid var(--bd-border);
+  border-radius: 8px;
+  background: var(--bd-surface);
+  color: var(--bd-text);
+}
+
+.inbound-dialog::backdrop {
+  background: rgb(15 23 42 / 50%);
+}
+
+.inbound-lot-dates {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 1200px) {
+  .inbound-filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .inbound-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .inbound-workspace,
+  .inbound-filters {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,1367 +1,377 @@
 <?php
-// Trang quản lý danh sách kho, cũng nhận các yêu cầu AJAX từ chính trang.
 require_once __DIR__ . '/../../includes/auth.php';
-require_once __DIR__ . '/../../includes/init_warehouse_db.php';
-requireLogin();
+require_once __DIR__ . '/../../includes/warehouse_management.php';
+requireManager();
 
-// Phân quyền: Bộ phận quản lý kho (manager) hoặc Quản trị viên (admin)
-if (!isManager() && !isAdmin()) {
-    header('Location: /warehouse/pages/dashboard.php');
-    exit;
-}
-
-// Khởi tạo bảng và dữ liệu mẫu nếu cần
-initWarehouseDb();
-$db = getDB();
 $user = getCurrentUser();
-$initials = mb_strtoupper(mb_substr($user['name'] ?: 'QL', 0, 1));
-$unreadCount = getUnreadNotificationCount($user['role'], $user['id']);
+$db = getDB();
+$activePage = 'warehouses';
+$title = 'Quản lý danh sách kho';
+$path = appUrl('/pages/warehouses/manage_warehouses.php');
+$escape = static fn ($value) => htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+$text = static fn ($value) => is_string($value) ? trim($value) : '';
+$number = static fn ($value) => number_format((int)$value, 0, ',', '.');
+$query = mb_substr($text($_GET['q'] ?? null), 0, 120);
+$statusOptions = ['on' => 'Hoạt động', 'off' => 'Ngừng hoạt động'];
+$typeOptions = array_map(static fn ($type) => $type['label'], WAREHOUSE_MANAGEMENT_TYPES);
+$areaOptions = array_combine(WAREHOUSE_MANAGEMENT_AREAS, WAREHOUSE_MANAGEMENT_AREAS);
+foreach ($db->query("SELECT DISTINCT KhuVuc FROM KHO WHERE KhuVuc IS NOT NULL AND KhuVuc <> '' ORDER BY KhuVuc")->fetchAll(PDO::FETCH_COLUMN) as $storedArea) {
+    $areaOptions[$storedArea] = $storedArea;
+}
+$filters = ['q' => $query];
+foreach (['type' => WAREHOUSE_MANAGEMENT_TYPES, 'area' => $areaOptions, 'status' => $statusOptions] as $filter => $options) {
+    $value = $text($_GET[$filter] ?? null);
+    $filters[$filter] = isset($options[$value]) ? $value : '';
+}
+$requestedPage = filter_var($_GET['page'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 1;
+$isPost = $_SERVER['REQUEST_METHOD'] === 'POST';
+$mode = $text(($isPost ? $_POST : $_GET)['action'] ?? null);
+$mode = in_array($mode, ['add', 'edit', 'view', 'stop'], true) ? $mode : '';
+$code = $mode === 'add' ? '' : mb_strtoupper(mb_substr($text(($isPost ? $_POST : $_GET)['id'] ?? null), 0, 20));
+$csrf = $_SESSION['warehouse_management_csrf'] ??= bin2hex(random_bytes(32));
+$notice = $_SESSION['warehouse_management_notice'] ?? '';
+unset($_SESSION['warehouse_management_notice']);
+$error = '';
 
-// Helper json response có hỗ trợ tiếng Việt có dấu
-function jsonResponse($data) {
-    header('Content-Type: application/json; charset=utf-8');
-    echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
-    exit;
+$name = $isPost ? $text($_POST['name'] ?? null) : '';
+$area = $isPost ? $text($_POST['area'] ?? null) : '';
+$capacity = $isPost ? $text($_POST['capacity'] ?? null) : '';
+$employeeId = $isPost ? $text($_POST['employee'] ?? null) : '';
+$queryParams = array_filter($filters, static fn (string $value) => $value !== '');
+$url = static fn (array $params) => $path . ($params ? '?' . http_build_query($params) : '');
+$listParams = static fn (int $page) => $queryParams + ($page > 1 ? ['page' => $page] : []);
+
+if ($isPost) {
+    try {
+        if (!hash_equals($csrf, $text($_POST['csrf'] ?? null))) {
+            http_response_code(403);
+            throw new DomainException('Phiên thao tác đã hết hạn. Vui lòng mở lại biểu mẫu.');
+        }
+        $savedCode = saveWarehouseManagement($db, $mode, $code, $name, $area, $capacity, $employeeId);
+        $_SESSION['warehouse_management_notice'] = match ($mode) {
+            'add' => "Đã thêm kho {$savedCode}.",
+            'edit' => "Đã cập nhật kho {$savedCode}.",
+            'stop' => "Đã ngừng hoạt động kho {$savedCode}.",
+        };
+        header('Location: ' . $url($listParams($requestedPage)), true, 303);
+        exit;
+    } catch (DomainException $exception) {
+        if (http_response_code() < 400) http_response_code(422);
+        $error = $exception->getMessage();
+    } catch (Throwable $exception) {
+        error_log($exception->getMessage());
+        http_response_code(500);
+        $error = 'Không thể lưu thông tin kho. Vui lòng thử lại.';
+    }
 }
 
-// -------------------------------------------------------------------------
-// XỬ LÝ AJAX API REQUESTS (JSON)
-// -------------------------------------------------------------------------
-if (isset($_REQUEST['ajax'])) {
-    $action = $_REQUEST['action'] ?? '';
+$source = warehouseManagementSource();
+$conditions = [];
+$params = [];
+if ($query !== '') {
+    $conditions[] = "(w.ma_kho LIKE ? ESCAPE '!' OR REPLACE(LOWER(w.ten_kho), 'đ', 'd') COLLATE utf8mb4_unicode_ci LIKE ? ESCAPE '!')";
+    $pattern = '%' . strtr(str_replace('đ', 'd', mb_strtolower($query)), ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+    $params = [$pattern, $pattern];
+}
+if ($filters['type'] !== '') {
+    $conditions[] = 'w.loai_kho = ?';
+    $params[] = $filters['type'];
+}
+if ($filters['area'] !== '') {
+    $conditions[] = 'k.KhuVuc = ?';
+    $params[] = $filters['area'];
+}
+if ($filters['status'] !== '') {
+    $conditions[] = "(k.TrangThaiKho = 'Hoạt động' AND k.TrangThai = 'Hoạt động') = ?";
+    $params[] = $filters['status'] === 'on' ? 1 : 0;
+}
+$where = $conditions ? ' WHERE ' . implode(' AND ', $conditions) : '';
+$countQuery = $db->prepare('SELECT COUNT(*) ' . $source . $where);
+$countQuery->execute($params);
+$total = (int)$countQuery->fetchColumn();
+$limit = 5;
+$lastPage = max(1, (int)ceil($total / $limit));
+$page = min($requestedPage, $lastPage);
+$offset = ($page - 1) * $limit;
+$list = $db->prepare('SELECT ' . warehouseManagementColumns() . $source . $where . " ORDER BY w.ma_kho LIMIT {$limit} OFFSET {$offset}");
+$list->execute($params);
+$warehouses = $list->fetchAll();
+$listUrl = $url($listParams($page));
+$actionUrl = static fn ($action, $id = '') => $url($listParams($page) + ['action' => $action] + ($id === '' ? [] : ['id' => $id]));
 
-    // 1. LẤY TOÀN BỘ DANH SÁCH KHO & NHÂN VIÊN TỪ MYSQL
-    // Trả danh sách kho để trình duyệt cập nhật phần dữ liệu mà không cần tải lại cả trang.
-    if ($action === 'get_data') {
-        try {
-            $empStmt = $db->query("SELECT MaNhanVien AS id, COALESCE(TenNhanVien, HoTen) AS name FROM NHANVIENQUANLYKHO ORDER BY MaNhanVien ASC");
-            $employees = $empStmt->fetchAll();
-
-            $whStmt = $db->query("
-                SELECT 
-                    k.MaKho AS id,
-                    k.TenKho AS name,
-                    k.LoaiKho AS type,
-                    COALESCE(k.KhuVuc, '') AS area,
-                    CAST(k.SucChua AS UNSIGNED) AS capacity,
-                    COALESCE(k.NhanVienPhuTrach, '') AS employee,
-                    COALESCE(k.TrangThaiKho, 'Hoạt động') AS status,
-                    COALESCE(nv.TenNhanVien, nv.HoTen, '') AS employee_name,
-                    COALESCE(SUM(t.SoLuongTon), 0) AS total_stock
-                FROM KHO k
-                LEFT JOIN NHANVIENQUANLYKHO nv ON k.NhanVienPhuTrach = nv.MaNhanVien
-                LEFT JOIN TONKHO t ON k.MaKho = t.MaKho
-                GROUP BY k.MaKho, k.TenKho, k.LoaiKho, k.KhuVuc, k.SucChua, k.NhanVienPhuTrach, k.TrangThaiKho, nv.TenNhanVien, nv.HoTen
-                ORDER BY k.MaKho ASC
-            ");
-            $warehouses = $whStmt->fetchAll();
-
-            jsonResponse([
-                'success'    => true,
-                'warehouses' => $warehouses,
-                'employees'  => $employees
-            ]);
-        } catch (Exception $e) {
-            jsonResponse(['success' => false, 'error' => $e->getMessage()]);
-        }
+$selected = null;
+if (in_array($mode, ['view', 'edit', 'stop'], true)) {
+    $selected = warehouseManagementDetail($db, $code);
+    if (!$selected) {
+        if (http_response_code() < 400) http_response_code(404);
+        $error = $error ?: 'Không tìm thấy kho.';
+        $mode = '';
     }
-
-    // 2. XEM CHI TIẾT KHO & DANH SÁCH HÀNG TỒN TỪ BẢNG TONKHO & HANGHOA
-    // Đọc một kho theo mã để mở thông tin chi tiết.
-    if ($action === 'detail') {
-        $id = trim($_GET['id'] ?? '');
-        try {
-            $stmt = $db->prepare("
-                SELECT 
-                    k.MaKho AS id,
-                    k.TenKho AS name,
-                    k.LoaiKho AS type,
-                    COALESCE(k.KhuVuc, '—') AS area,
-                    CAST(k.SucChua AS UNSIGNED) AS capacity,
-                    COALESCE(k.NhanVienPhuTrach, '') AS employee,
-                    COALESCE(k.TrangThaiKho, 'Hoạt động') AS status,
-                    COALESCE(nv.TenNhanVien, nv.HoTen, 'Chưa phân công') AS employee_name
-                FROM KHO k
-                LEFT JOIN NHANVIENQUANLYKHO nv ON k.NhanVienPhuTrach = nv.MaNhanVien
-                WHERE k.MaKho = ?
-            ");
-            $stmt->execute([$id]);
-            $warehouse = $stmt->fetch();
-
-            if (!$warehouse) {
-                jsonResponse(['success' => false, 'error' => 'Không tìm thấy kho.']);
-            }
-
-            $stockStmt = $db->prepare("
-                SELECT 
-                    t.MaHangHoa AS id,
-                    h.TenHangHoa AS name,
-                    h.DonViTinh AS unit,
-                    t.SoLuongTon AS qty
-                FROM TONKHO t
-                JOIN HANGHOA h ON t.MaHangHoa = h.MaHangHoa
-                WHERE t.MaKho = ? AND t.SoLuongTon > 0
-                ORDER BY t.MaHangHoa ASC
-            ");
-            $stockStmt->execute([$id]);
-            $stocks = $stockStmt->fetchAll();
-
-            jsonResponse([
-                'success'   => true,
-                'warehouse' => $warehouse,
-                'stock'     => $stocks
-            ]);
-        } catch (Exception $e) {
-            jsonResponse(['success' => false, 'error' => $e->getMessage()]);
-        }
-    }
-
-    // 3. THÊM KHO MỚI (LƯU VÀO BẢNG KHO)
-    // POST tạo kho mới sau khi kiểm tra các trường người dùng đã nhập.
-    if ($action === 'create' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-        $id = trim($_POST['id'] ?? '');
-        $name = trim($_POST['name'] ?? '');
-        $type = trim($_POST['type'] ?? '');
-        $area = trim($_POST['area'] ?? '');
-        $capacityRaw = trim($_POST['capacity'] ?? '');
-        $employee = trim($_POST['employee'] ?? '');
-
-        if ($id === '' || $name === '' || $type === '') {
-            jsonResponse(['success' => false, 'error' => 'Vui lòng nhập đầy đủ thông tin kho.']);
-        }
-
-        $validTypes = ['Kho nguyên liệu', 'Kho thành phẩm', 'Kho thành phẩm lỗi'];
-        if (!in_array($type, $validTypes)) {
-            jsonResponse(['success' => false, 'error' => 'Loại kho không hợp lệ.']);
-        }
-
-        $checkStmt = $db->prepare("SELECT MaKho FROM KHO WHERE LOWER(MaKho) = LOWER(?)");
-        $checkStmt->execute([$id]);
-        if ($checkStmt->fetch()) {
-            jsonResponse(['success' => false, 'error' => 'Mã kho đã tồn tại. Vui lòng nhập mã kho khác.']);
-        }
-
-        if ($capacityRaw === '' || !is_numeric($capacityRaw) || (int)$capacityRaw < 0 || (float)$capacityRaw != (int)$capacityRaw) {
-            jsonResponse(['success' => false, 'error' => 'Sức chứa kho không hợp lệ.']);
-        }
-        $capacity = (int)$capacityRaw;
-
-        if ($employee !== '') {
-            $empStmt = $db->prepare("SELECT MaNhanVien FROM NHANVIENQUANLYKHO WHERE MaNhanVien = ?");
-            $empStmt->execute([$employee]);
-            if (!$empStmt->fetch()) {
-                jsonResponse(['success' => false, 'error' => 'Nhân viên phụ trách không tồn tại.']);
-            }
-        } else {
-            $employee = null;
-        }
-
-        try {
-            $insertStmt = $db->prepare("
-                INSERT INTO KHO (MaKho, TenKho, LoaiKho, KhuVuc, SucChua, NhanVienPhuTrach, TrangThaiKho, TrangThai, DiaChi)
-                VALUES (?, ?, ?, ?, ?, ?, 'Hoạt động', 'Hoạt động', ?)
-            ");
-            $address = $area ? ($area . ' - Cụm Kho Công Nghiệp') : 'TP.HCM';
-            $insertStmt->execute([$id, $name, $type, $area, $capacity, $employee, $address]);
-
-            // Đổi tên loại kho trong biểu mẫu sang mã dùng trong bảng warehouses.
-            $typeMap = [
-                'Kho thành phẩm' => 'thanh_pham',
-                'Kho nguyên liệu' => 'nguyen_lieu',
-                'Kho thành phẩm lỗi' => 'loi'
-            ];
-            $whStmt = $db->prepare("
-                INSERT INTO warehouses (id, name, type, address)
-                VALUES (?, ?, ?, ?)
-                ON DUPLICATE KEY UPDATE name = VALUES(name), type = VALUES(type), address = VALUES(address)
-            ");
-            $whStmt->execute([$id, $name, $typeMap[$type] ?? 'thanh_pham', $address]);
-
-            jsonResponse(['success' => true, 'message' => 'Thêm kho mới thành công!']);
-        } catch (Exception $e) {
-            jsonResponse(['success' => false, 'error' => 'Lỗi CSDL khi lưu kho: ' . $e->getMessage()]);
-        }
-    }
-
-    // 4. CẬP NHẬT THÔNG TIN KHO (KHÔNG THAY ĐỔI MÃ KHO, KHÔNG ĐỔI TRẠNG THÁI TẠI ĐÂY)
-    if ($action === 'update' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-        $id = trim($_POST['id'] ?? '');
-        $name = trim($_POST['name'] ?? '');
-        $type = trim($_POST['type'] ?? '');
-        $area = trim($_POST['area'] ?? '');
-        $capacityRaw = trim($_POST['capacity'] ?? '');
-        $employee = trim($_POST['employee'] ?? '');
-
-        $checkStmt = $db->prepare("SELECT * FROM KHO WHERE MaKho = ?");
-        $checkStmt->execute([$id]);
-        $warehouse = $checkStmt->fetch();
-        if (!$warehouse) {
-            jsonResponse(['success' => false, 'error' => 'Không tìm thấy kho.']);
-        }
-
-        if ($name === '' || $type === '') {
-            jsonResponse(['success' => false, 'error' => 'Vui lòng nhập đầy đủ thông tin kho.']);
-        }
-
-        $validTypes = ['Kho nguyên liệu', 'Kho thành phẩm', 'Kho thành phẩm lỗi'];
-        if (!in_array($type, $validTypes)) {
-            jsonResponse(['success' => false, 'error' => 'Loại kho không hợp lệ.']);
-        }
-
-        if ($capacityRaw === '' || !is_numeric($capacityRaw) || (int)$capacityRaw < 0 || (float)$capacityRaw != (int)$capacityRaw) {
-            jsonResponse(['success' => false, 'error' => 'Sức chứa kho không hợp lệ.']);
-        }
-        $capacity = (int)$capacityRaw;
-
-        if ($employee !== '') {
-            $empStmt = $db->prepare("SELECT MaNhanVien FROM NHANVIENQUANLYKHO WHERE MaNhanVien = ?");
-            $empStmt->execute([$employee]);
-            if (!$empStmt->fetch()) {
-                jsonResponse(['success' => false, 'error' => 'Nhân viên phụ trách không tồn tại.']);
-            }
-        } else {
-            $employee = null;
-        }
-
-        try {
-            $updateStmt = $db->prepare("
-                UPDATE KHO 
-                SET TenKho = ?, LoaiKho = ?, KhuVuc = ?, SucChua = ?, NhanVienPhuTrach = ?
-                WHERE MaKho = ?
-            ");
-            $updateStmt->execute([$name, $type, $area, $capacity, $employee, $id]);
-
-            $typeMap = [
-                'Kho thành phẩm' => 'thanh_pham',
-                'Kho nguyên liệu' => 'nguyen_lieu',
-                'Kho thành phẩm lỗi' => 'loi'
-            ];
-            $whStmt = $db->prepare("UPDATE warehouses SET name = ?, type = ? WHERE id = ?");
-            $whStmt->execute([$name, $typeMap[$type] ?? 'thanh_pham', $id]);
-
-            jsonResponse(['success' => true, 'message' => 'Cập nhật thông tin kho thành công!']);
-        } catch (Exception $e) {
-            jsonResponse(['success' => false, 'error' => 'Lỗi CSDL khi cập nhật: ' . $e->getMessage()]);
-        }
-    }
-
-    // 5. KIỂM TRA ĐIỀU KIỆN NGỪNG HOẠT ĐỘNG (KIỂM TRA SỐ LƯỢNG TỒN BẢNG TONKHO)
-    // Kiểm tra điều kiện ngừng hoạt động trước khi trình duyệt yêu cầu xác nhận.
-    if ($action === 'check_stop') {
-        $id = trim($_GET['id'] ?? '');
-        try {
-            $stmt = $db->prepare("SELECT MaKho, TenKho, TrangThaiKho FROM KHO WHERE MaKho = ?");
-            $stmt->execute([$id]);
-            $wh = $stmt->fetch();
-
-            if (!$wh) {
-                jsonResponse(['success' => false, 'error' => 'Không tìm thấy kho.']);
-            }
-
-            if ($wh['TrangThaiKho'] !== 'Hoạt động') {
-                jsonResponse(['success' => false, 'error' => 'Kho này đã ngừng hoạt động.']);
-            }
-
-            $stockStmt = $db->prepare("SELECT COALESCE(SUM(SoLuongTon), 0) AS total_stock FROM TONKHO WHERE MaKho = ?");
-            $stockStmt->execute([$id]);
-            // fetchColumn() lấy một giá trị từ kết quả SELECT. Ở đây đó là tổng tồn của kho.
-            $totalStock = (int)$stockStmt->fetchColumn();
-
-            jsonResponse([
-                'success'     => true,
-                'warehouse'   => $wh,
-                'total_stock' => $totalStock
-            ]);
-        } catch (Exception $e) {
-            jsonResponse(['success' => false, 'error' => $e->getMessage()]);
-        }
-    }
-
-    // 6. XÁC NHẬN NGỪNG HOẠT ĐỘNG KHO (UPDATE TRẠNG THÁI THÀNH 'Ngừng hoạt động')
-    // Thực hiện bước xác nhận ngừng hoạt động sau khi người dùng đồng ý.
-    if ($action === 'confirm_stop' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-        $id = trim($_POST['id'] ?? '');
-
-        try {
-            $stmt = $db->prepare("SELECT MaKho, TenKho, TrangThaiKho FROM KHO WHERE MaKho = ?");
-            $stmt->execute([$id]);
-            $wh = $stmt->fetch();
-
-            if (!$wh) {
-                jsonResponse(['success' => false, 'error' => 'Không tìm thấy kho.']);
-            }
-
-            $stockStmt = $db->prepare("SELECT COALESCE(SUM(SoLuongTon), 0) AS total_stock FROM TONKHO WHERE MaKho = ?");
-            $stockStmt->execute([$id]);
-            $totalStock = (int)$stockStmt->fetchColumn();
-
-            // Kiểm tra tồn lại lúc xác nhận vì số lượng có thể đã đổi sau lần kiểm tra trước.
-            if ($totalStock > 0) {
-                jsonResponse([
-                    'success' => false,
-                    'error'   => 'Không thể ngừng hoạt động kho do vẫn còn hàng hóa tồn. Vui lòng điều chuyển hết hàng hóa trước khi thực hiện.'
-                ]);
-            }
-
-            $updateStmt = $db->prepare("
-                UPDATE KHO 
-                SET TrangThaiKho = 'Ngừng hoạt động', TrangThai = 'Ngừng hoạt động'
-                WHERE MaKho = ?
-            ");
-            $updateStmt->execute([$id]);
-
-            jsonResponse(['success' => true, 'message' => 'Cập nhật trạng thái kho thành công!']);
-        } catch (Exception $e) {
-            jsonResponse(['success' => false, 'error' => 'Lỗi CSDL: ' . $e->getMessage()]);
-        }
-    }
-
-    // 7. KHÔI PHỤC DỮ LIỆU MẪU
-    if ($action === 'reset_sample' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-        try {
-            initWarehouseDb();
-            $db->exec("
-                UPDATE KHO SET TrangThaiKho = 'Hoạt động', TrangThai = 'Hoạt động' WHERE MaKho IN ('KTP01', 'KTP02', 'KTP03', 'KNL01', 'KNL02');
-                UPDATE KHO SET TrangThaiKho = 'Ngừng hoạt động', TrangThai = 'Ngừng hoạt động' WHERE MaKho = 'KTPL01';
-            ");
-            jsonResponse(['success' => true, 'message' => 'Đã khôi phục dữ liệu mẫu thành công.']);
-        } catch (Exception $e) {
-            jsonResponse(['success' => false, 'error' => $e->getMessage()]);
-        }
-    }
-
-    jsonResponse(['success' => false, 'error' => 'Action không hợp lệ']);
 }
 
-// Lấy dữ liệu khởi tạo
-$empStmt = $db->query("SELECT MaNhanVien AS id, COALESCE(TenNhanVien, HoTen) AS name FROM NHANVIENQUANLYKHO ORDER BY MaNhanVien ASC");
-$initialEmployees = $empStmt->fetchAll();
-
-$whStmt = $db->query("
-    SELECT 
-        k.MaKho AS id,
-        k.TenKho AS name,
-        k.LoaiKho AS type,
-        COALESCE(k.KhuVuc, '') AS area,
-        CAST(k.SucChua AS UNSIGNED) AS capacity,
-        COALESCE(k.NhanVienPhuTrach, '') AS employee,
-        COALESCE(k.TrangThaiKho, 'Hoạt động') AS status,
-        COALESCE(nv.TenNhanVien, nv.HoTen, '') AS employee_name,
-        COALESCE(SUM(t.SoLuongTon), 0) AS total_stock
-    FROM KHO k
-    LEFT JOIN NHANVIENQUANLYKHO nv ON k.NhanVienPhuTrach = nv.MaNhanVien
-    LEFT JOIN TONKHO t ON k.MaKho = t.MaKho
-    GROUP BY k.MaKho, k.TenKho, k.LoaiKho, k.KhuVuc, k.SucChua, k.NhanVienPhuTrach, k.TrangThaiKho, nv.TenNhanVien, nv.HoTen
-    ORDER BY k.MaKho ASC
-");
-$initialWarehouses = $whStmt->fetchAll();
+$stock = $selected ? warehouseManagementStock($db, $code) : 0;
+$items = $employees = $totalsByUnit = [];
+$isEditor = in_array($mode, ['add', 'edit'], true);
+if ($mode === 'view') {
+    $detail = $db->prepare("
+        SELECT h.MaHangHoa, h.TenHangHoa, h.DonViTinh, t.SoLuongTon
+        FROM TONKHO t JOIN HANGHOA h ON h.MaHangHoa = t.MaHangHoa
+        WHERE t.MaKho = ? AND t.SoLuongTon > 0 ORDER BY h.MaHangHoa
+    ");
+    $detail->execute([$code]);
+    $items = $detail->fetchAll();
+    foreach ($items as $item) {
+        $unit = $item['DonViTinh'];
+        $totalsByUnit[$unit] = ($totalsByUnit[$unit] ?? 0) + (int)$item['SoLuongTon'];
+    }
+    ksort($totalsByUnit);
+}
+if ($isEditor) {
+    $employees = $db->query("
+        SELECT ma_tai_khoan, ten_dang_nhap, ten_nhan_vien
+        FROM users WHERE vai_tro = 'staff' AND dang_hoat_dong = 1
+        ORDER BY ten_dang_nhap, ma_tai_khoan
+    ")->fetchAll();
+    if (!$isPost && $selected) {
+        $area = $selected['area'] ?? '';
+        $capacity = $selected['capacity'];
+        $employeeId = $selected['employee_id'] ?? '';
+    }
+}
+$preview = $mode === 'add' ? warehouseIdentity($name) : null;
+$warehousePreviews = [];
+if ($mode === 'add') {
+    foreach (array_reverse(WAREHOUSE_MANAGEMENT_TYPES) as $kind => $type) {
+        $keyword = substr($type['label'], 4);
+        $warehousePreviews[$kind] = [
+            'label' => mb_strtoupper(mb_substr($keyword, 0, 1)) . mb_substr($keyword, 1),
+            'keyword' => $keyword,
+            'prefix' => $type['prefix'],
+            'code' => nextWarehouseCode($db, $type['prefix'], $type['legacy_prefix'] ?? null),
+        ];
+    }
+}
+$modalTitle = match ($mode) {
+    'add' => 'Thêm kho mới',
+    'edit' => 'Cập nhật kho',
+    'view' => 'Xem hàng · ' . $selected['name'],
+    'stop' => 'Ngừng hoạt động kho',
+    default => '',
+};
+$statusLabel = static fn ($row) => $row['active'] ? 'Hoạt động' : 'Ngừng hoạt động';
+$noStop = $mode === 'stop' && ($stock > 0 || !$selected['active']);
 ?>
 <!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Quản lý danh sách kho — Quản Lý Kho</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><?= $escape($title) ?> — Quản lý kho</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
-  <link rel="stylesheet" href="/warehouse/assets/css/dashboard.css">
-  <style>
-    /* Điều chỉnh nhẹ đồng bộ typography & không đổ bóng */
-    .table-card {
-      background: #FFFFFF;
-      border-radius: 8px;
-      border: 1px solid #E5E7EB;
-      overflow: hidden;
-      margin-bottom: 24px;
-    }
-    .custom-table th {
-      background: #F9FAFB;
-      color: #374151;
-      font-weight: bold;
-      font-size: 12px;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      padding: 12px 14px;
-      border-bottom: 1px solid #E5E7EB;
-      white-space: nowrap;
-    }
-    .custom-table td {
-      padding: 12px 14px;
-      border-bottom: 1px solid #E5E7EB;
-      color: #1F2937;
-      vertical-align: middle;
-      font-size: 13px;
-    }
-    .custom-table tbody tr:hover {
-      background: #F9FAFB;
-    }
-    .toast-container {
-      position: fixed;
-      right: 24px;
-      bottom: 24px;
-      z-index: 60;
-    }
-  </style>
+  <link rel="stylesheet" href="<?= $escape(appUrl('/assets/css/dashboard.css')) ?>">
+  <?php if ($mode !== ''): ?>
+    <script src="<?= $escape(appUrl('/assets/js/warehouse_management.js') . '?v=' . filemtime(__DIR__ . '/../../assets/js/warehouse_management.js')) ?>" defer></script>
+  <?php endif; ?>
 </head>
 <body>
-
-<!-- ═══════════════ SIDEBAR (Đồng bộ toàn hệ thống) ═══════════════ -->
-<?php $activePage = 'warehouses'; require __DIR__ . '/../../includes/sidebar.php'; ?>
-
-<!-- Màn mờ mobile -->
+<?php require __DIR__ . '/../../includes/sidebar.php'; ?>
 <div id="overlay" onclick="closeSidebar()"></div>
-
-<!-- ═══════════════ MAIN WRAPPER ═══════════════ -->
 <div id="main-wrap">
-
-  <!-- Topbar chuẩn của hệ thống -->
-  <header id="topbar">
-    <button onclick="toggleSidebar()" class="lg:hidden p-1.5 rounded hover:bg-gray-100 text-gray-700 mr-1">
-      <i class="fa-solid fa-bars text-base"></i>
-    </button>
-
-    <div class="flex items-center gap-1.5 text-sm flex-1 min-w-0">
-      <a href="/warehouse/pages/dashboard.php" class="text-gray-400 hover:text-red-700">
-        <i class="fa-solid fa-house text-xs"></i>
-      </a>
-      <span class="text-gray-400">/</span>
-      <span class="text-gray-400">Quản lý kho bãi</span>
-      <span class="text-gray-400">/</span>
-      <span class="breadcrumb-label">Quản lý danh sách kho</span>
-    </div>
-
-    <div class="flex items-center gap-3">
-      <div class="hidden sm:flex badge-branch">
-        <i class="fa-solid fa-location-dot text-xs" style="color: #B91C1C;"></i>
-        <span>Toàn hệ thống (Quản lý)</span>
-      </div>
-
-      <!-- User Dropdown -->
-      <div class="relative" id="userDropWrap">
-        <button id="userDropBtn" onclick="toggleDrop()" class="flex items-center gap-2 pl-1 pr-3 py-1 rounded border border-transparent hover:border-gray-300">
-          <div class="kv-avatar w-7 h-7 text-xs flex-shrink-0"><?= $initials ?></div>
-          <div class="hidden sm:block text-left leading-tight">
-            <p class="text-xs font-bold text-gray-800 whitespace-nowrap"><?= htmlspecialchars($user['name']) ?></p>
-          </div>
-          <i class="fa-solid fa-chevron-down text-gray-500 hidden sm:block text-[10px]"></i>
-        </button>
-
-        <div id="userDrop">
-          <div class="user-drop-header">
-            <div class="flex items-center gap-2.5">
-              <div class="kv-avatar w-9 h-9 text-sm flex-shrink-0"><?= $initials ?></div>
-              <div class="min-w-0">
-                <p class="text-sm font-bold text-gray-900 truncate"><?= htmlspecialchars($user['name']) ?></p>
-                <p class="text-xs text-gray-500 truncate"><?= htmlspecialchars($user['username']) ?></p>
-                <span class="<?= getRoleBadgeClass($user['role']) ?> inline-block mt-1">
-                  <?= getRoleLabel($user['role']) ?>
-                </span>
-              </div>
-            </div>
-          </div>
-          <div class="user-drop-body">
-            <a href="/warehouse/auth/logout.php" class="user-drop-logout">
-              <i class="fa-solid fa-arrow-right-from-bracket text-xs w-4 text-center"></i>
-              <span>Đăng xuất</span>
-            </a>
-          </div>
-        </div>
-      </div>
-    </div>
-  </header>
-
-  <!-- Main Content -->
+  <?php renderTopbar([['label' => $title]]); ?>
   <main class="dashboard-main dashboard-main-wide">
-
-    <div class="mb-3">
-      <a class="btn-secondary btn-sm" href="/warehouse/pages/dashboard.php">
-        <i class="fa-solid fa-arrow-left text-xs"></i>
-        Quay lại
-      </a>
-    </div>
-
-    <!-- Header Tiêu đề & Nút + Thêm kho -->
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
-      <div>
-        <h1 class="text-xl font-bold text-gray-900">Quản lý danh sách kho</h1>
-      </div>
-      <button id="add" class="btn-primary">
-        <i class="fa-solid fa-plus text-xs"></i>
-        <span>Thêm kho mới</span>
-      </button>
-    </div>
-
-    <!-- 3 Thẻ thống kê chuẩn (.info-grid) -->
-    <section class="info-grid">
-      <!-- Thẻ 1: Tổng số kho -->
-      <div class="info-card">
-        <div class="info-card-header">
-          <div class="info-card-icon" style="background: #FEE2E2; color: #B91C1C; border-color: #FCA5A5;">
-            <i class="fa-solid fa-warehouse"></i>
-          </div>
-          <span class="info-card-label">Tổng số kho</span>
+    <h1 class="dash-section-title"><?= $escape($title) ?></h1>
+    <?php if ($notice !== ''): ?><p class="mb-4 rounded border border-green-200 bg-green-50 p-3 text-sm text-green-800" role="status"><?= $escape($notice) ?></p><?php endif; ?>
+    <?php if ($error !== '' && $mode === ''): ?><p class="mb-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert"><?= $escape($error) ?></p><?php endif; ?>
+    <section class="table-card" aria-label="Bộ lọc kho">
+      <form class="space-y-3 p-4" method="get" action="<?= $escape($path) ?>" data-auto-filter>
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr]">
+          <label class="grid gap-1 text-xs text-slate-600">Mã hoặc tên kho
+            <input type="search" name="q" maxlength="120" value="<?= $escape($query) ?>" class="w-full rounded border border-slate-300 px-2.5 py-2 text-[13px] text-slate-800">
+          </label>
+          <?php foreach (['type' => ['Loại kho', $typeOptions], 'area' => ['Khu vực', $areaOptions], 'status' => ['Trạng thái', $statusOptions]] as $key => [$label, $options]): ?>
+            <label class="grid gap-1 text-xs text-slate-600"><?= $escape($label) ?>
+              <select name="<?= $key ?>" class="w-full rounded border border-slate-300 bg-white px-2.5 py-2 text-[13px] text-slate-800">
+                <option value="">Tất cả</option>
+                <?php foreach ($options as $value => $option): ?>
+                  <option value="<?= $escape($value) ?>" <?= $filters[$key] === $value ? 'selected' : '' ?>><?= $escape($option) ?></option>
+                <?php endforeach; ?>
+              </select>
+            </label>
+          <?php endforeach; ?>
         </div>
-        <p class="info-card-val text-2xl" id="total">0</p>
-      </div>
-
-      <!-- Thẻ 2: Đang hoạt động -->
-      <div class="info-card">
-        <div class="info-card-header">
-          <div class="info-card-icon" style="background: #DCFCE7; color: #16A34A; border-color: #86EFAC;">
-            <i class="fa-solid fa-circle-check"></i>
-          </div>
-          <span class="info-card-label">Đang hoạt động</span>
+        <div class="flex flex-wrap gap-2">
+          <button type="submit" class="btn-secondary"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> Tìm kiếm</button>
+          <a class="btn-secondary" href="<?= $escape($path) ?>"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Làm mới</a>
         </div>
-        <p class="info-card-val text-2xl text-green-700" id="active">0</p>
-      </div>
-
-      <!-- Thẻ 3: Ngừng hoạt động -->
-      <div class="info-card">
-        <div class="info-card-header">
-          <div class="info-card-icon" style="background: #F3F4F6; color: #4B5563; border-color: #D1D5DB;">
-            <i class="fa-solid fa-ban"></i>
-          </div>
-          <span class="info-card-label">Ngừng hoạt động</span>
-        </div>
-        <p class="info-card-val text-2xl text-gray-600" id="inactive">0</p>
-      </div>
+      </form>
     </section>
-
-    <!-- Khung Bộ Lọc & Tìm kiếm chuẩn -->
-    <div class="bg-white rounded-lg border border-gray-200 p-4 mb-5">
-      <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-        <!-- Ô tìm kiếm -->
-        <div class="md:col-span-5">
-          <label class="block text-xs font-bold text-gray-700 mb-1">Tìm kiếm kho:</label>
-          <div class="relative">
-            <span class="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-gray-400">
-              <i class="fa-solid fa-magnifying-glass text-xs"></i>
-            </span>
-            <input type="text" id="q" class="form-control pl-9 text-xs" placeholder="Nhập mã kho hoặc tên kho...">
-          </div>
-        </div>
-
-        <!-- Lọc loại kho -->
-        <div class="md:col-span-3">
-          <label class="block text-xs font-bold text-gray-700 mb-1">Loại kho:</label>
-          <select id="type" class="form-control text-xs">
-            <option value="">-- Tất cả loại kho --</option>
-            <option value="Kho nguyên liệu">Kho nguyên liệu</option>
-            <option value="Kho thành phẩm">Kho thành phẩm</option>
-            <option value="Kho thành phẩm lỗi">Kho thành phẩm lỗi</option>
-          </select>
-        </div>
-
-        <!-- Lọc trạng thái -->
-        <div class="md:col-span-2">
-          <label class="block text-xs font-bold text-gray-700 mb-1">Trạng thái:</label>
-          <select id="status" class="form-control text-xs">
-            <option value="">-- Tất cả trạng thái --</option>
-            <option value="Hoạt động">Hoạt động</option>
-            <option value="Ngừng hoạt động">Ngừng hoạt động</option>
-          </select>
-        </div>
-
-        <!-- Nút thao tác -->
-        <div class="md:col-span-2 flex gap-2">
-          <button id="search" class="btn-primary w-full justify-center text-xs py-2">
-            <i class="fa-solid fa-magnifying-glass"></i>
-            <span>Tìm</span>
-          </button>
-          <button id="clear" class="btn-secondary w-full justify-center text-xs py-2" title="Xóa bộ lọc">
-            <i class="fa-solid fa-rotate"></i>
-            <span>Làm mới</span>
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Bảng danh sách kho chuẩn (.table-card) -->
-    <div class="table-card">
-      <div class="table-card-header">
-        <div class="table-card-title text-sm">
-          <i class="fa-solid fa-table-list text-red-700"></i>
-          <span>Danh sách kho hàng</span>
-        </div>
-        <span class="text-xs text-gray-500 font-medium" id="count">Đang tải...</span>
-      </div>
-
+    <section class="table-card" aria-labelledby="warehouse-list-title">
+      <header class="table-card-header">
+        <h2 class="table-card-title" id="warehouse-list-title">Danh sách kho <span class="text-slate-500">(<?= $number($total) ?>)</span></h2>
+        <a class="btn-primary" href="<?= $escape($actionUrl('add')) ?>"><i class="fa-solid fa-plus" aria-hidden="true"></i> Thêm kho</a>
+      </header>
       <div class="overflow-x-auto">
-        <table class="custom-table">
-          <thead>
-            <tr>
-              <th>Mã kho</th>
-              <th>Tên kho</th>
-              <th>Loại kho</th>
-              <th>Khu vực</th>
-              <th class="text-right">Sức chứa</th>
-              <th>Nhân viên phụ trách</th>
-              <th>Trạng thái</th>
-              <th class="text-center" style="min-width: 190px;">Thao tác</th>
-            </tr>
-          </thead>
-          <tbody id="rows">
-            <tr>
-              <td colspan="8" class="text-center py-8 text-gray-400">
-                <i class="fa-solid fa-spinner fa-spin text-lg mr-2"></i> Đang tải dữ liệu từ CSDL...
-              </td>
-            </tr>
+        <table class="custom-table min-w-[1020px]">
+          <thead><tr>
+            <th scope="col">Mã kho</th><th scope="col">Tên kho</th><th scope="col">Loại kho</th><th scope="col">Khu vực</th><th scope="col" class="text-right">Sức chứa</th>
+            <th scope="col">Nhân viên phụ trách</th><th scope="col">Trạng thái</th><th scope="col" class="text-right">Thao tác</th>
+          </tr></thead>
+          <tbody>
+            <?php foreach ($warehouses as $warehouse): ?>
+              <tr>
+                <td><a class="text-blue-700 underline underline-offset-2" href="<?= $escape($actionUrl('view', $warehouse['code'])) ?>"><?= $escape($warehouse['code']) ?></a></td>
+                <td><?= $escape($warehouse['name']) ?></td>
+                <td><?= $escape(WAREHOUSE_MANAGEMENT_TYPES[$warehouse['kind']]['label']) ?></td>
+                <td><?= $escape($warehouse['area'] ?: '—') ?></td>
+                <td class="text-right tabular-nums"><?= $number($warehouse['capacity']) ?></td>
+                <td><?= $escape($warehouse['employee'] ?? 'Chưa phân công') ?></td>
+                <td><span class="inline-block whitespace-nowrap rounded-full px-2 py-1 text-xs <?= $warehouse['active'] ? 'bg-green-50 text-green-800' : 'bg-slate-100 text-slate-600' ?>"><?= $statusLabel($warehouse) ?></span></td>
+                <td class="text-right">
+                  <div class="flex justify-end gap-1.5 whitespace-nowrap">
+                    <a class="btn-secondary" href="<?= $escape($actionUrl('view', $warehouse['code'])) ?>">Xem hàng</a>
+                    <a class="btn-secondary" href="<?= $escape($actionUrl('edit', $warehouse['code'])) ?>">Cập nhật</a>
+                    <?php if ($warehouse['active']): ?><a class="btn-secondary !border-red-200 !text-red-700" href="<?= $escape($actionUrl('stop', $warehouse['code'])) ?>">Ngừng hoạt động</a><?php endif; ?>
+                  </div>
+                </td>
+              </tr>
+            <?php endforeach; ?>
+            <?php if (!$warehouses): ?><tr><td colspan="8" class="!p-6 !text-center">Không tìm thấy kho.</td></tr><?php endif; ?>
           </tbody>
         </table>
       </div>
-
-      <!-- Phân trang chuẩn -->
-      <div class="p-3 border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-gray-600 bg-gray-50">
-        <div>
-          <span>Tổng số kho phù hợp: </span>
-          <strong class="text-gray-900" id="total_filtered">0</strong>
-        </div>
-        <div class="flex items-center gap-1" id="pages">
-          <!-- Render nút phân trang -->
-        </div>
-      </div>
-    </div>
-
-    <!-- Dòng thông tin phụ -->
-    <div class="text-xs text-gray-500 pt-1 pb-4">
-      <span>Dữ liệu kết nối trực tiếp MySQL (Bảng <code>KHO</code>, <code>TONKHO</code>, <code>HANGHOA</code>, <code>NHANVIENQUANLYKHO</code>)</span>
-    </div>
-
+      <footer class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-xs text-slate-600">
+        <span>Tổng số <?= $number($total) ?> kho</span>
+        <?php if ($lastPage > 1): ?>
+          <nav aria-label="Phân trang kho" class="flex items-center gap-2">
+            <?php if ($page > 1): ?><a class="btn-secondary" href="<?= $escape($url($listParams($page - 1))) ?>">‹ Trước</a><?php else: ?><span class="btn-secondary opacity-50" aria-disabled="true">‹ Trước</span><?php endif; ?>
+            <span><?= $page ?> / <?= $lastPage ?></span>
+            <?php if ($page < $lastPage): ?><a class="btn-secondary" href="<?= $escape($url($listParams($page + 1))) ?>">Sau ›</a><?php else: ?><span class="btn-secondary opacity-50" aria-disabled="true">Sau ›</span><?php endif; ?>
+          </nav>
+        <?php endif; ?>
+      </footer>
+    </section>
+    <?php if ($mode !== ''): ?>
+      <dialog id="warehouse-modal" aria-labelledby="warehouse-modal-title" open
+              class="fixed inset-0 m-auto max-h-[90vh] w-[94vw] overflow-y-auto rounded-md border border-slate-300 bg-white p-0 text-slate-800 shadow-lg backdrop:bg-slate-900/50 <?= $mode === 'view' ? 'max-w-4xl' : 'max-w-xl' ?>">
+        <header class="table-card-header"><h2 class="table-card-title" id="warehouse-modal-title"><?= $escape($modalTitle) ?></h2></header>
+        <?php if ($error !== ''): ?><p class="mx-4 mt-4 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert"><?= $escape($error) ?></p><?php endif; ?>
+        <?php if ($mode === 'view'): ?>
+          <dl class="m-4 grid gap-x-4 gap-y-3 rounded border border-slate-200 bg-slate-50 p-4 text-[13px] sm:grid-cols-2">
+            <?php foreach ([
+                'Mã kho' => $code, 'Tên kho' => $selected['name'], 'Loại kho' => WAREHOUSE_MANAGEMENT_TYPES[$selected['kind']]['label'],
+                'Khu vực' => $selected['area'] ?: '—',
+                'Sức chứa' => $number($selected['capacity']), 'Nhân viên phụ trách' => $selected['employee'] ?? 'Chưa phân công',
+                'Trạng thái' => $statusLabel($selected),
+            ] as $label => $value): ?>
+              <div><dt class="text-xs text-slate-600"><?= $escape($label) ?></dt><dd class="mt-1"><?= $escape($value) ?></dd></div>
+            <?php endforeach; ?>
+          </dl>
+          <div class="px-4 pb-3"><h3 class="table-card-title">Danh sách hàng hóa tồn trong kho</h3></div>
+          <div class="overflow-x-auto">
+            <table class="custom-table min-w-[420px]">
+              <thead><tr><th scope="col">Mã hàng hóa</th><th scope="col">Tên hàng hóa</th><th scope="col">Đơn vị tính</th><th scope="col" class="text-right">Số lượng tồn</th></tr></thead>
+              <tbody>
+                <?php foreach ($items as $item): ?>
+                  <tr><td><?= $escape($item['MaHangHoa']) ?></td><td><?= $escape($item['TenHangHoa']) ?></td><td><?= $escape($item['DonViTinh']) ?></td><td class="text-right"><?= $number($item['SoLuongTon']) ?></td></tr>
+                <?php endforeach; ?>
+                <?php if (!$items): ?><tr><td colspan="4" class="!p-5 !text-center">Kho hiện không có hàng hóa tồn.</td></tr><?php endif; ?>
+              </tbody>
+            </table>
+          </div>
+          <dl class="m-4 grid gap-3 rounded border border-slate-200 bg-slate-50 p-4 text-[13px] sm:grid-cols-2">
+            <div><dt class="text-xs text-slate-600">Tổng số mặt hàng</dt><dd class="mt-1"><?= $number(count($items)) ?></dd></div>
+            <div><dt class="text-xs text-slate-600">Tổng số lượng hàng tồn theo đơn vị tính</dt>
+              <dd class="mt-1"><?= $totalsByUnit ? $escape(implode(', ', array_map(static fn ($unit, $quantity) => $number($quantity) . ' ' . $unit, array_keys($totalsByUnit), $totalsByUnit))) : '0' ?></dd>
+            </div>
+          </dl>
+          <footer class="flex justify-end border-t border-slate-200 p-4"><a class="btn-secondary" href="<?= $escape($listUrl) ?>" data-warehouse-close>Quay lại danh sách kho</a></footer>
+        <?php else: ?>
+          <form method="post" action="<?= $escape($actionUrl($mode, $selected['code'] ?? '')) ?>" <?= $isEditor ? 'data-warehouse-editor' : '' ?> <?= $isPost && $isEditor ? 'data-warehouse-unsaved' : '' ?>>
+            <input type="hidden" name="csrf" value="<?= $escape($csrf) ?>">
+            <input type="hidden" name="action" value="<?= $escape($mode) ?>">
+            <?php if ($selected): ?><input type="hidden" name="id" value="<?= $escape($selected['code']) ?>"><?php endif; ?>
+            <?php if ($isEditor): ?>
+              <div class="grid gap-3 p-4 text-[13px]">
+                <?php if ($selected): ?>
+                  <dl class="grid gap-2.5 sm:grid-cols-3">
+                    <div><dt class="text-slate-600">Tên kho</dt><dd><?= $escape($selected['name']) ?></dd></div>
+                    <div><dt class="text-slate-600">Mã kho</dt><dd><?= $escape($selected['code']) ?></dd></div>
+                    <div><dt class="text-slate-600">Loại kho</dt><dd><?= $escape(WAREHOUSE_MANAGEMENT_TYPES[$selected['kind']]['label']) ?></dd></div>
+                  </dl>
+                <?php else: ?>
+                  <label class="grid gap-1">Tên kho
+                    <input id="warehouse-name" name="name" maxlength="100" required value="<?= $escape($name) ?>"
+                           data-types="<?= $escape(json_encode(array_values($warehousePreviews), JSON_UNESCAPED_UNICODE)) ?>"
+                           class="rounded border border-slate-300 px-2.5 py-2">
+                  </label>
+                  <div class="grid gap-3 sm:grid-cols-2">
+                    <label class="grid gap-1">Mã kho
+                      <input id="warehouse-derived-code" readonly value="<?= $escape($preview['code'] ?? $warehousePreviews[$preview['kind'] ?? '']['code'] ?? '') ?>"
+                             class="rounded border border-slate-200 bg-slate-100 px-2.5 py-2 text-slate-600">
+                    </label>
+                    <label class="grid gap-1">Loại kho
+                      <input id="warehouse-derived-type" readonly value="<?= $escape($warehousePreviews[$preview['kind'] ?? '']['label'] ?? '') ?>"
+                             class="rounded border border-slate-200 bg-slate-100 px-2.5 py-2 text-slate-600">
+                    </label>
+                  </div>
+                <?php endif; ?>
+                <label class="grid gap-1">Khu vực
+                  <select name="area" required class="rounded border border-slate-300 px-2.5 py-2">
+                    <option value="">Chọn khu vực</option>
+                    <?php foreach (WAREHOUSE_MANAGEMENT_AREAS as $option): ?>
+                      <option value="<?= $escape($option) ?>" <?= $area === $option ? 'selected' : '' ?>><?= $escape($option) ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                </label>
+                <label class="grid gap-1">Sức chứa
+                  <input name="capacity" type="number" min="<?= max(1, $stock) ?>" max="2147483647" step="1" required value="<?= $escape($capacity) ?>" class="rounded border border-slate-300 px-2.5 py-2">
+                </label>
+                <?php if ($selected): ?><p class="text-xs text-slate-600">Lượng hàng đang lưu <?= $number($stock) ?></p><?php endif; ?>
+                <label class="grid gap-1">Nhân viên phụ trách
+                  <select name="employee" required class="rounded border border-slate-300 px-2.5 py-2">
+                    <option value="">Chọn nhân viên</option>
+                    <?php foreach ($employees as $worker): ?>
+                      <option value="<?= $escape($worker['ma_tai_khoan']) ?>" <?= $employeeId === $worker['ma_tai_khoan'] ? 'selected' : '' ?>>
+                        <?= $escape($worker['ten_dang_nhap'] . ' · ' . $worker['ten_nhan_vien']) ?>
+                      </option>
+                    <?php endforeach; ?>
+                  </select>
+                </label>
+                <dl class="rounded border border-slate-200 bg-slate-100 px-2.5 py-2"><dt class="text-xs text-slate-600">Trạng thái</dt><dd class="mt-1"><?= $selected ? $statusLabel($selected) : 'Hoạt động' ?></dd></dl>
+              </div>
+            <?php else: ?>
+              <div class="grid gap-2 p-4 text-sm">
+                <p><?= $escape($code . ' · ' . $selected['name']) ?></p>
+                <p>Trạng thái hiện tại · <?= $statusLabel($selected) ?></p>
+                <p>Số lượng hàng tồn · <?= $number($stock) ?></p>
+                <?php if ($stock > 0): ?>
+                  <p class="rounded border border-red-200 bg-red-50 p-3 text-red-800" role="alert">Vui lòng điều chuyển hết tồn kho trước khi ngừng hoạt động.</p>
+                <?php elseif ($selected['active']): ?>
+                  <p>Bạn có muốn ngừng hoạt động kho này?</p>
+                <?php endif; ?>
+              </div>
+            <?php endif; ?>
+            <footer class="flex flex-wrap justify-end gap-2 border-t border-slate-200 p-4">
+              <a class="btn-secondary" href="<?= $escape($listUrl) ?>" data-warehouse-close><?= $noStop ? 'Quay lại danh sách kho' : 'Hủy' ?></a>
+              <?php if (!$noStop): ?><button type="submit" class="btn-primary"><?= match ($mode) { 'add' => 'Lưu', 'edit' => 'Xác nhận cập nhật', 'stop' => 'Xác nhận' } ?></button><?php endif; ?>
+            </footer>
+          </form>
+        <?php endif; ?>
+      </dialog>
+      <?php if ($isEditor): ?>
+        <dialog id="warehouse-discard" aria-labelledby="warehouse-discard-title"
+                class="fixed inset-0 m-auto w-[92vw] max-w-md rounded-md border border-slate-300 bg-white p-0 text-slate-800 shadow-lg backdrop:bg-slate-900/50">
+          <header class="table-card-header"><h2 class="table-card-title" id="warehouse-discard-title">Hủy thay đổi</h2></header>
+          <p class="p-4 text-sm">Bạn có muốn hủy thay đổi chưa lưu?</p>
+          <footer class="flex flex-wrap justify-end gap-2 border-t border-slate-200 p-4">
+            <button type="button" class="btn-secondary" data-warehouse-continue>Tiếp tục chỉnh sửa</button>
+            <a href="<?= $escape($listUrl) ?>" class="btn-primary">Xác nhận hủy</a>
+          </footer>
+        </dialog>
+      <?php endif; ?>
+    <?php endif; ?>
   </main>
 </div>
-
-<!-- ═══════════════ MODAL THÊM KHO MỚI ═══════════════ -->
-<div id="modalAdd" class="modal-overlay">
-  <div class="modal-box" style="max-width: 620px;">
-    <div class="modal-box-header">
-      <div class="modal-box-title">
-        <i class="fa-solid fa-plus-circle text-red-700"></i>
-        <span>Thêm kho mới</span>
-      </div>
-      <button type="button" class="text-gray-400 hover:text-gray-700" onclick="closeModal('modalAdd')">
-        <i class="fa-solid fa-xmark text-lg"></i>
-      </button>
-    </div>
-
-    <form id="formAdd" onsubmit="event.preventDefault(); submitCreate();">
-      <div class="modal-box-body space-y-3.5 text-xs">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div class="form-group">
-            <label class="form-label">Mã kho <span class="required">*</span></label>
-            <input type="text" id="add_id" class="form-control" placeholder="VD: KTP06" maxlength="20" required>
-            <span class="text-[11px] text-gray-500">Bắt buộc, không trùng với kho đã có</span>
-          </div>
-
-          <div class="form-group">
-            <label class="form-label">Tên kho <span class="required">*</span></label>
-            <input type="text" id="add_name" class="form-control" placeholder="VD: Kho Thành Phẩm 6" maxlength="100" required>
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div class="form-group">
-            <label class="form-label">Loại kho <span class="required">*</span></label>
-            <select id="add_type" class="form-control" required>
-              <option value="Kho thành phẩm">Kho thành phẩm</option>
-              <option value="Kho nguyên liệu">Kho nguyên liệu</option>
-              <option value="Kho thành phẩm lỗi">Kho thành phẩm lỗi</option>
-            </select>
-          </div>
-
-          <div class="form-group">
-            <label class="form-label">Khu vực</label>
-            <input type="text" id="add_area" class="form-control" placeholder="VD: Khu F - Lô 3">
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div class="form-group">
-            <label class="form-label">Sức chứa</label>
-            <input type="number" id="add_capacity" class="form-control" value="0" min="0" step="1">
-            <span class="text-[11px] text-gray-500">Số nguyên không âm</span>
-          </div>
-
-          <div class="form-group">
-            <label class="form-label">Nhân viên phụ trách</label>
-            <select id="add_employee" class="form-control">
-              <option value="">— Chưa phân công —</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Trạng thái kho</label>
-          <input type="text" class="form-control" value="Hoạt động" readonly disabled>
-        </div>
-
-        <div class="p-2.5 rounded bg-blue-50 border border-blue-200 text-blue-800 text-[11px] flex items-start gap-2">
-          <i class="fa-solid fa-circle-info text-blue-600 mt-0.5"></i>
-          <span>Mã kho là định danh duy nhất trong CSDL và không thể thay đổi sau khi tạo.</span>
-        </div>
-      </div>
-
-      <div class="p-3.5 border-t border-gray-200 flex justify-end gap-2 bg-gray-50">
-        <button type="button" class="btn-secondary text-xs py-2" onclick="closeModal('modalAdd')">Hủy</button>
-        <button type="submit" id="btn_save_add" class="btn-primary text-xs py-2">
-          <i class="fa-solid fa-check text-xs"></i>
-          <span>Lưu kho</span>
-        </button>
-      </div>
-    </form>
-  </div>
-</div>
-
-<!-- ═══════════════ MODAL CẬP NHẬT THÔNG TIN KHO ═══════════════ -->
-<div id="modalEdit" class="modal-overlay">
-  <div class="modal-box" style="max-width: 620px;">
-    <div class="modal-box-header">
-      <div class="modal-box-title">
-        <i class="fa-solid fa-pen-to-square text-amber-600"></i>
-        <span>Cập nhật thông tin kho</span>
-      </div>
-      <button type="button" class="text-gray-400 hover:text-gray-700" onclick="closeModal('modalEdit')">
-        <i class="fa-solid fa-xmark text-lg"></i>
-      </button>
-    </div>
-
-    <form id="formEdit" onsubmit="event.preventDefault(); submitUpdate();">
-      <div class="modal-box-body space-y-3.5 text-xs">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div class="form-group">
-            <label class="form-label">Mã kho</label>
-            <input type="text" id="edit_id" class="form-control" readonly disabled>
-            <span class="text-[11px] text-gray-500">Mã kho cố định, không thể chỉnh sửa</span>
-          </div>
-
-          <div class="form-group">
-            <label class="form-label">Tên kho <span class="required">*</span></label>
-            <input type="text" id="edit_name" class="form-control" maxlength="100" required>
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div class="form-group">
-            <label class="form-label">Loại kho <span class="required">*</span></label>
-            <select id="edit_type" class="form-control" required>
-              <option value="Kho thành phẩm">Kho thành phẩm</option>
-              <option value="Kho nguyên liệu">Kho nguyên liệu</option>
-              <option value="Kho thành phẩm lỗi">Kho thành phẩm lỗi</option>
-            </select>
-          </div>
-
-          <div class="form-group">
-            <label class="form-label">Khu vực</label>
-            <input type="text" id="edit_area" class="form-control">
-          </div>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div class="form-group">
-            <label class="form-label">Sức chứa</label>
-            <input type="number" id="edit_capacity" class="form-control" min="0" step="1">
-          </div>
-
-          <div class="form-group">
-            <label class="form-label">Nhân viên phụ trách</label>
-            <select id="edit_employee" class="form-control">
-              <option value="">— Chưa phân công —</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Trạng thái kho hiện tại</label>
-          <input type="text" id="edit_status" class="form-control" readonly disabled>
-          <span class="text-[11px] text-gray-500">Trạng thái kho không chỉnh sửa tại Form này</span>
-        </div>
-      </div>
-
-      <div class="p-3.5 border-t border-gray-200 flex justify-end gap-2 bg-gray-50">
-        <button type="button" class="btn-secondary text-xs py-2" onclick="closeModal('modalEdit')">Hủy</button>
-        <button type="submit" id="btn_save_edit" class="btn-primary text-xs py-2" style="background:#D97706;border-color:#D97706;">
-          <i class="fa-solid fa-check text-xs"></i>
-          <span>Cập nhật</span>
-        </button>
-      </div>
-    </form>
-  </div>
-</div>
-
-<!-- ═══════════════ MODAL XEM CHI TIẾT KHO ═══════════════ -->
-<div id="modalDetail" class="modal-overlay">
-  <div class="modal-box" style="max-width: 780px;">
-    <div class="modal-box-header">
-      <div class="modal-box-title">
-        <i class="fa-solid fa-circle-info text-blue-600"></i>
-        <span>Chi tiết kho: <strong id="detail_title_id"></strong></span>
-      </div>
-      <button type="button" class="text-gray-400 hover:text-gray-700" onclick="closeModal('modalDetail')">
-        <i class="fa-solid fa-xmark text-lg"></i>
-      </button>
-    </div>
-
-    <div class="modal-box-body space-y-4 text-xs">
-      <!-- Khối thông tin kho -->
-      <div>
-        <h4 class="font-bold text-gray-800 text-sm mb-2.5 flex items-center gap-1.5">
-          <i class="fa-solid fa-circle-nodes text-red-700"></i>
-          <span>Thông tin kho</span>
-        </h4>
-        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5" id="detail_info_grid">
-          <!-- Render thông tin chi tiết -->
-        </div>
-      </div>
-
-      <!-- Khối hàng hóa tồn kho -->
-      <div class="pt-2">
-        <h4 class="font-bold text-gray-800 text-sm mb-2.5 flex items-center gap-1.5">
-          <i class="fa-solid fa-boxes-stacked text-amber-600"></i>
-          <span>Hàng hóa đang tồn trong kho</span>
-        </h4>
-        <div class="border border-gray-200 rounded overflow-hidden">
-          <table class="custom-table">
-            <thead>
-              <tr>
-                <th>Mã hàng hóa</th>
-                <th>Tên hàng hóa</th>
-                <th>Đơn vị tính</th>
-                <th class="text-right">Số lượng tồn</th>
-              </tr>
-            </thead>
-            <tbody id="detail_stock_rows">
-              <!-- Render danh sách tồn kho -->
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-
-    <div class="p-3.5 border-t border-gray-200 flex justify-end bg-gray-50">
-      <button type="button" class="btn-secondary text-xs py-2" onclick="closeModal('modalDetail')">
-        <i class="fa-solid fa-arrow-left mr-1"></i> Quay lại danh sách kho
-      </button>
-    </div>
-  </div>
-</div>
-
-<!-- ═══════════════ MODAL CẢNH BÁO KHO CÒN HÀNG TỒN (TRƯỜNG HỢP 1) ═══════════════ -->
-<div id="modalStopAlert" class="modal-overlay">
-  <div class="modal-box" style="max-width: 520px;">
-    <div class="modal-box-header bg-red-50 border-b border-red-200">
-      <div class="modal-box-title text-red-800">
-        <i class="fa-solid fa-triangle-exclamation text-red-600 text-lg"></i>
-        <span>Không thể ngừng hoạt động</span>
-      </div>
-      <button type="button" class="text-gray-400 hover:text-gray-700" onclick="closeModal('modalStopAlert')">
-        <i class="fa-solid fa-xmark text-lg"></i>
-      </button>
-    </div>
-
-    <div class="modal-box-body space-y-3 text-xs">
-      <div class="p-3.5 rounded bg-red-50 border border-red-200 text-red-900 leading-relaxed font-medium">
-        Không thể ngừng hoạt động kho do vẫn còn hàng hóa tồn. Vui lòng điều chuyển hết hàng hóa trước khi thực hiện.
-      </div>
-
-      <div class="bg-gray-50 border border-gray-200 rounded p-3 space-y-1.5 text-xs text-gray-700">
-        <div>Kho: <strong id="stop_alert_wh" class="text-gray-900 font-bold"></strong></div>
-        <div>Tổng số lượng tồn: <strong id="stop_alert_qty" class="text-red-700 font-bold text-sm"></strong></div>
-      </div>
-    </div>
-
-    <div class="p-3.5 border-t border-gray-200 flex justify-end bg-gray-50">
-      <button type="button" class="btn-primary text-xs py-2" onclick="closeModal('modalStopAlert')">Đóng</button>
-    </div>
-  </div>
-</div>
-
-<!-- ═══════════════ MODAL XÁC NHẬN NGỪNG HOẠT ĐỘNG (TRƯỜNG HỢP 2) ═══════════════ -->
-<div id="modalStopConfirm" class="modal-overlay">
-  <div class="modal-box" style="max-width: 520px;">
-    <div class="modal-box-header">
-      <div class="modal-box-title text-red-700">
-        <i class="fa-solid fa-triangle-exclamation text-red-700"></i>
-        <span>Xác nhận ngừng hoạt động kho</span>
-      </div>
-      <button type="button" class="text-gray-400 hover:text-gray-700" onclick="closeModal('modalStopConfirm')">
-        <i class="fa-solid fa-xmark text-lg"></i>
-      </button>
-    </div>
-
-    <div class="modal-box-body space-y-3 text-xs">
-      <p class="font-bold text-gray-900 text-sm">Bạn có chắc muốn ngừng hoạt động kho này không?</p>
-
-      <div class="grid grid-cols-2 gap-2 bg-gray-50 border border-gray-200 rounded p-3">
-        <div><small class="block text-gray-500 mb-0.5">Mã kho</small><b id="stop_confirm_id" class="text-gray-900"></b></div>
-        <div><small class="block text-gray-500 mb-0.5">Tên kho</small><b id="stop_confirm_name" class="text-gray-900"></b></div>
-        <div><small class="block text-gray-500 mb-0.5">Trạng thái hiện tại</small><span id="stop_confirm_status"></span></div>
-        <div><small class="block text-gray-500 mb-0.5">Tổng hàng tồn</small><b class="text-green-700">0</b></div>
-      </div>
-
-      <div class="p-2.5 rounded bg-blue-50 border border-blue-200 text-blue-800 text-[11px] flex items-start gap-1.5">
-        <i class="fa-solid fa-circle-info text-blue-600 mt-0.5"></i>
-        <span>Kho sẽ được giữ lại trong danh sách CSDL để phục vụ tra cứu lịch sử.</span>
-      </div>
-    </div>
-
-    <div class="p-3.5 border-t border-gray-200 flex justify-end gap-2 bg-gray-50">
-      <button type="button" class="btn-secondary text-xs py-2" onclick="closeModal('modalStopConfirm')">Hủy</button>
-      <button type="button" id="btn_confirm_stop" class="btn-primary text-xs py-2 bg-red-700 hover:bg-red-800" onclick="submitConfirmStop()">
-        <i class="fa-solid fa-ban text-xs"></i>
-        <span>Xác nhận ngừng hoạt động</span>
-      </button>
-    </div>
-  </div>
-</div>
-
-<!-- Toast thông báo chuẩn -->
-<div id="toastroot" class="toast-container"></div>
-
-<script>
-(()=>{
-  'use strict';
-
-  // Dữ liệu ban đầu từ MySQL
-  let employees = <?= json_encode($initialEmployees, JSON_UNESCAPED_UNICODE) ?>;
-  let data = <?= json_encode($initialWarehouses, JSON_UNESCAPED_UNICODE) ?>;
-
-  let page = 1;
-  const pageSize = 5;
-  let query = '', type = '', status = '';
-  let isSubmitting = false;
-  let pendingStopWhId = null;
-
-  const $ = id => document.getElementById(id);
-  const escape = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const fmt = n => Number(n || 0).toLocaleString('vi-VN');
-
-  // Lấy tên nhân viên
-  const emp = (id, fallbackName = '') => {
-    if (fallbackName && fallbackName.trim() !== '') return fallbackName;
-    const found = employees.find(e => e.id === id);
-    return found ? found.name : (id ? id : 'Chưa phân công');
-  };
-
-  // Badge trạng thái đồng bộ bảng màu hệ thống
-  const renderStatusBadge = s => {
-    if (s === 'Hoạt động') {
-      return `<span class="status-badge status-completed"><i class="fa-solid fa-circle-check text-[10px] mr-1"></i>Hoạt động</span>`;
-    }
-    return `<span class="status-badge status-waiting"><i class="fa-solid fa-ban text-[10px] mr-1"></i>Ngừng hoạt động</span>`;
-  };
-
-  // Toast thông báo
-  window.toast = function(msg, error = false) {
-    const el = document.createElement('div');
-    el.className = `flex items-center gap-2 px-4 py-3 rounded text-xs font-bold text-white mb-2 shadow-sm transition-all ${error ? 'bg-red-700' : 'bg-green-700'}`;
-    el.innerHTML = `
-      <i class="fa-solid ${error ? 'fa-circle-exclamation' : 'fa-circle-check'} text-sm"></i>
-      <span>${escape(msg)}</span>
-    `;
-    $('toastroot').appendChild(el);
-    setTimeout(() => {
-      el.style.opacity = '0';
-      setTimeout(() => el.remove(), 250);
-    }, 3200);
-  };
-
-  // Quản lý Modal
-  window.openModal = function(id) {
-    const el = $(id);
-    if (el) el.classList.add('active');
-  };
-  window.closeModal = function(id) {
-    const el = $(id);
-    if (el) el.classList.remove('active');
-  };
-
-  // Tải dữ liệu mới nhất từ CSDL qua AJAX
-  async function refreshData(keepPage = false) {
-    try {
-      const res = await fetch('manage_warehouses.php?ajax=1&action=get_data');
-      const json = await res.json();
-      if (json.success) {
-        data = json.warehouses;
-        employees = json.employees;
-        updateEmployeeDropdowns();
-        if (!keepPage) page = 1;
-        render();
-      } else {
-        toast(json.error || 'Lỗi tải dữ liệu', true);
-      }
-    } catch (e) {
-      toast('Lỗi kết nối máy chủ.', true);
-    }
-  }
-
-  // Cập nhật dropdown nhân viên ở các Modal
-  function updateEmployeeDropdowns() {
-    const opts = ['<option value="">— Chưa phân công —</option>', ...employees.map(e => `<option value="${escape(e.id)}">${escape(e.name)} (${escape(e.id)})</option>`)].join('');
-    $('add_employee').innerHTML = opts;
-    $('edit_employee').innerHTML = opts;
-  }
-
-  // Bộ lọc tìm kiếm
-  function filtered() {
-    return data.filter(x => 
-      (!query || (x.id + ' ' + x.name).toLocaleLowerCase('vi').includes(query.toLocaleLowerCase('vi'))) &&
-      (!type || x.type === type) &&
-      (!status || x.status === status)
-    );
-  }
-
-  // Render bảng
-  function render() {
-    const a = filtered();
-    const max = Math.max(1, Math.ceil(a.length / pageSize));
-    page = Math.min(page, max);
-
-    // Cập nhật thẻ thống kê
-    $('total').textContent = data.length;
-    $('active').textContent = data.filter(x => x.status === 'Hoạt động').length;
-    $('inactive').textContent = data.filter(x => x.status !== 'Hoạt động').length;
-    $('total_filtered').textContent = a.length;
-
-    // Render danh sách dòng
-    $('rows').innerHTML = a.length ? a.slice((page - 1) * pageSize, page * pageSize).map(x => `
-      <tr>
-        <td class="font-bold text-gray-900">${escape(x.id)}</td>
-        <td class="font-bold text-gray-800">${escape(x.name)}</td>
-        <td class="text-gray-700">${escape(x.type)}</td>
-        <td class="text-gray-700">${escape(x.area || '—')}</td>
-        <td class="text-right font-bold text-gray-900">${fmt(x.capacity)}</td>
-        <td class="text-gray-800">${escape(emp(x.employee, x.employee_name))}</td>
-        <td>${renderStatusBadge(x.status)}</td>
-        <td class="text-center whitespace-nowrap">
-          <button type="button" class="btn-secondary btn-sm inline-flex items-center gap-1 mr-1" onclick="openDetailModal('${escape(x.id)}')" title="Xem chi tiết kho">
-            <i class="fa-solid fa-eye text-xs text-blue-700"></i>
-            <span>Xem</span>
-          </button>
-          <button type="button" class="btn-secondary btn-sm inline-flex items-center gap-1 mr-1 text-amber-700" onclick="openEditModal('${escape(x.id)}')" title="Cập nhật thông tin kho">
-            <i class="fa-solid fa-pen-to-square text-xs"></i>
-            <span>Sửa</span>
-          </button>
-          ${x.status === 'Hoạt động' ? `
-            <button type="button" class="btn-secondary btn-sm inline-flex items-center gap-1 text-red-700 hover:bg-red-50" onclick="handleStop('${escape(x.id)}')" title="Ngừng hoạt động kho">
-              <i class="fa-solid fa-ban text-xs"></i>
-              <span>Ngừng</span>
-            </button>
-          ` : ''}
-        </td>
-      </tr>
-    `).join('') : `<tr><td colspan="8" class="text-center py-8 text-gray-500 font-medium">Không tìm thấy kho phù hợp.</td></tr>`;
-
-    // Hiển thị số đếm & phân trang
-    $('count').textContent = `Hiển thị ${a.length ? ((page - 1) * pageSize + 1) : 0}–${Math.min(page * pageSize, a.length)} / ${a.length} kho`;
-    $('pages').innerHTML = `
-      <button class="btn-secondary btn-sm px-2.5 py-1 ${page === 1 ? 'opacity-40 cursor-not-allowed' : ''}" onclick="changePage(${page - 1})" ${page === 1 ? 'disabled' : ''}>‹</button>
-      ${Array.from({length: max}, (_, i) => `
-        <button class="btn-sm px-2.5 py-1 font-bold ${i + 1 === page ? 'btn-primary' : 'btn-secondary'}" onclick="changePage(${i + 1})">${i + 1}</button>
-      `).join('')}
-      <button class="btn-secondary btn-sm px-2.5 py-1 ${page === max ? 'opacity-40 cursor-not-allowed' : ''}" onclick="changePage(${page + 1})" ${page === max ? 'disabled' : ''}>›</button>
-    `;
-  }
-
-  window.changePage = p => {
-    page = p;
-    render();
-  };
-
-  // Màn hình 2: THÊM KHO MỚI
-  $('add').onclick = () => {
-    $('add_id').value = '';
-    $('add_name').value = '';
-    $('add_type').value = 'Kho thành phẩm';
-    $('add_area').value = '';
-    $('add_capacity').value = '0';
-    $('add_employee').value = '';
-    openModal('modalAdd');
-  };
-
-  window.submitCreate = async () => {
-    if (isSubmitting) return;
-
-    const id = $('add_id').value.trim();
-    const name = $('add_name').value.trim();
-    const type = $('add_type').value;
-    const area = $('add_area').value.trim();
-    const capText = $('add_capacity').value.trim();
-    const employee = $('add_employee').value;
-    const capacity = Number(capText);
-
-    if (!id || !name || !type) {
-      return toast('Vui lòng nhập đầy đủ thông tin kho.', true);
-    }
-    if (data.some(v => v.id.toLocaleLowerCase() === id.toLocaleLowerCase())) {
-      return toast('Mã kho đã tồn tại. Vui lòng nhập mã kho khác.', true);
-    }
-    if (capText === '' || !Number.isInteger(capacity) || capacity < 0) {
-      return toast('Sức chứa kho không hợp lệ.', true);
-    }
-
-    isSubmitting = true;
-    const btn = $('btn_save_add');
-    btn.disabled = true;
-    btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-xs"></i> <span>Đang lưu...</span>`;
-
-    const fd = new FormData();
-    fd.append('id', id);
-    fd.append('name', name);
-    fd.append('type', type);
-    fd.append('area', area);
-    fd.append('capacity', capText);
-    fd.append('employee', employee);
-
-    try {
-      const res = await fetch('manage_warehouses.php?ajax=1&action=create', { method: 'POST', body: fd });
-      const json = await res.json();
-      if (json.success) {
-        closeModal('modalAdd');
-        await refreshData(false);
-        toast(json.message);
-      } else {
-        toast(json.error || 'Có lỗi xảy ra.', true);
-      }
-    } catch (e) {
-      toast('Lỗi kết nối máy chủ.', true);
-    } finally {
-      isSubmitting = false;
-      btn.disabled = false;
-      btn.innerHTML = `<i class="fa-solid fa-check text-xs"></i> <span>Lưu kho</span>`;
-    }
-  };
-
-  // Màn hình 3: CẬP NHẬT THÔNG TIN KHO
-  window.openEditModal = id => {
-    const x = data.find(v => v.id === id);
-    if (!x) return toast('Không tìm thấy kho.', true);
-
-    $('edit_id').value = x.id;
-    $('edit_name').value = x.name;
-    $('edit_type').value = x.type;
-    $('edit_area').value = x.area || '';
-    $('edit_capacity').value = x.capacity;
-    $('edit_employee').value = x.employee || '';
-    $('edit_status').value = x.status;
-
-    openModal('modalEdit');
-  };
-
-  window.submitUpdate = async () => {
-    if (isSubmitting) return;
-
-    const id = $('edit_id').value.trim();
-    const name = $('edit_name').value.trim();
-    const type = $('edit_type').value;
-    const area = $('edit_area').value.trim();
-    const capText = $('edit_capacity').value.trim();
-    const employee = $('edit_employee').value;
-    const capacity = Number(capText);
-
-    if (!name || !type) {
-      return toast('Vui lòng nhập đầy đủ thông tin kho.', true);
-    }
-    if (capText === '' || !Number.isInteger(capacity) || capacity < 0) {
-      return toast('Sức chứa kho không hợp lệ.', true);
-    }
-
-    isSubmitting = true;
-    const btn = $('btn_save_edit');
-    btn.disabled = true;
-    btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-xs"></i> <span>Đang lưu...</span>`;
-
-    const fd = new FormData();
-    fd.append('id', id);
-    fd.append('name', name);
-    fd.append('type', type);
-    fd.append('area', area);
-    fd.append('capacity', capText);
-    fd.append('employee', employee);
-
-    try {
-      const res = await fetch('manage_warehouses.php?ajax=1&action=update', { method: 'POST', body: fd });
-      const json = await res.json();
-      if (json.success) {
-        closeModal('modalEdit');
-        await refreshData(true);
-        toast(json.message);
-      } else {
-        toast(json.error || 'Có lỗi xảy ra.', true);
-      }
-    } catch (e) {
-      toast('Lỗi kết nối máy chủ.', true);
-    } finally {
-      isSubmitting = false;
-      btn.disabled = false;
-      btn.innerHTML = `<i class="fa-solid fa-check text-xs"></i> <span>Cập nhật</span>`;
-    }
-  };
-
-  // Màn hình 4: XEM CHI TIẾT KHO
-  window.openDetailModal = async id => {
-    try {
-      const res = await fetch(`manage_warehouses.php?ajax=1&action=detail&id=${encodeURIComponent(id)}`);
-      const json = await res.json();
-      if (!json.success) return toast(json.error || 'Không tìm thấy kho.', true);
-
-      const x = json.warehouse;
-      const stocks = json.stock || [];
-
-      $('detail_title_id').textContent = `${x.name} (${x.id})`;
-
-      const attrs = [
-        ['Mã kho', x.id],
-        ['Tên kho', x.name],
-        ['Loại kho', x.type],
-        ['Khu vực', x.area || '—'],
-        ['Sức chứa', fmt(x.capacity)],
-        ['Nhân viên phụ trách', x.employee_name || emp(x.employee)],
-        ['Trạng thái', x.status]
-      ];
-
-      $('detail_info_grid').innerHTML = attrs.map(([k, v]) => `
-        <div class="bg-gray-50 border border-gray-200 rounded p-2.5">
-          <small class="block text-gray-500 mb-0.5 text-[11px]">${escape(k)}</small>
-          <strong class="text-gray-900 text-xs">${k === 'Trạng thái' ? renderStatusBadge(v) : escape(v)}</strong>
-        </div>
-      `).join('');
-
-      $('detail_stock_rows').innerHTML = stocks.length ? stocks.map(s => `
-        <tr>
-          <td class="font-bold text-gray-900">${escape(s.id)}</td>
-          <td class="font-bold text-gray-800">${escape(s.name)}</td>
-          <td class="text-gray-700">${escape(s.unit)}</td>
-          <td class="text-right font-bold text-red-700">${fmt(s.qty)}</td>
-        </tr>
-      `).join('') : `<tr><td colspan="4" class="text-center py-5 text-gray-500 font-medium">Kho hiện không có hàng hóa tồn.</td></tr>`;
-
-      openModal('modalDetail');
-    } catch (e) {
-      toast('Lỗi khi lấy chi tiết kho.', true);
-    }
-  };
-
-  // Màn hình 5: NGỪNG HOẠT ĐỘNG KHO
-  window.handleStop = async id => {
-    const localWh = data.find(v => v.id === id);
-    if (!localWh) return toast('Không tìm thấy kho.', true);
-    if (localWh.status !== 'Hoạt động') return toast('Kho này đã ngừng hoạt động.', true);
-
-    try {
-      const res = await fetch(`manage_warehouses.php?ajax=1&action=check_stop&id=${encodeURIComponent(id)}`);
-      const json = await res.json();
-      if (!json.success) return toast(json.error || 'Có lỗi xảy ra.', true);
-
-      const wh = json.warehouse;
-      const stock = Number(json.total_stock || 0);
-
-      // Trường hợp 1: Kho còn hàng tồn
-      if (stock > 0) {
-        $('stop_alert_wh').textContent = `${wh.TenKho} (${wh.MaKho})`;
-        $('stop_alert_qty').textContent = `${fmt(stock)} sản phẩm`;
-        openModal('modalStopAlert');
-        return;
-      }
-
-      // Trường hợp 2: Kho không còn hàng tồn
-      pendingStopWhId = wh.MaKho;
-      $('stop_confirm_id').textContent = wh.MaKho;
-      $('stop_confirm_name').textContent = wh.TenKho;
-      $('stop_confirm_status').innerHTML = renderStatusBadge(wh.TrangThaiKho);
-      openModal('modalStopConfirm');
-    } catch (e) {
-      toast('Lỗi kiểm tra tồn kho.', true);
-    }
-  };
-
-  window.submitConfirmStop = async () => {
-    if (!pendingStopWhId || isSubmitting) return;
-
-    isSubmitting = true;
-    const btn = $('btn_confirm_stop');
-    btn.disabled = true;
-    btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-xs"></i> <span>Đang xử lý...</span>`;
-
-    const fd = new FormData();
-    fd.append('id', pendingStopWhId);
-
-    try {
-      const res = await fetch('manage_warehouses.php?ajax=1&action=confirm_stop', { method: 'POST', body: fd });
-      const json = await res.json();
-      closeModal('modalStopConfirm');
-      if (json.success) {
-        await refreshData(true);
-        toast(json.message);
-      } else {
-        toast(json.error || 'Không thể ngừng hoạt động.', true);
-      }
-    } catch (e) {
-      toast('Lỗi kết nối máy chủ.', true);
-    } finally {
-      isSubmitting = false;
-      btn.disabled = false;
-      btn.innerHTML = `<i class="fa-solid fa-ban text-xs"></i> <span>Xác nhận ngừng hoạt động</span>`;
-      pendingStopWhId = null;
-    }
-  };
-
-  // Tìm kiếm & Bộ lọc
-  $('search').onclick = () => {
-    query = $('q').value.trim();
-    type = $('type').value;
-    status = $('status').value;
-    page = 1;
-    render();
-  };
-
-  $('q').onkeydown = e => {
-    if (e.key === 'Enter') $('search').click();
-  };
-
-  $('clear').onclick = () => {
-    $('q').value = '';
-    $('type').value = '';
-    $('status').value = '';
-    query = type = status = '';
-    page = 1;
-    render();
-  };
-
-
-  // Đóng modal khi nhấn ESC
-  document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') {
-      ['modalAdd', 'modalEdit', 'modalDetail', 'modalStopAlert', 'modalStopConfirm'].forEach(id => closeModal(id));
-    }
-  });
-
-  // Khởi tạo
-  updateEmployeeDropdowns();
-  render();
-
-})();
-
-// Toggle dropdown người dùng ở topbar
-const drop = document.getElementById('userDrop');
-function toggleDrop() {
-  drop.style.display = drop.style.display === 'none' || drop.style.display === '' ? 'block' : 'none';
-}
-document.addEventListener('click', (e) => {
-  if (!document.getElementById('userDropWrap').contains(e.target)) {
-    drop.style.display = 'none';
-  }
-});
-
-// Toggle Sidebar trên thiết bị di động
-function toggleSidebar() {
-  const sb = document.getElementById('sidebar');
-  const ov = document.getElementById('overlay');
-  sb.classList.toggle('open');
-  ov.style.display = sb.classList.contains('open') ? 'block' : 'none';
-}
-function closeSidebar() {
-  document.getElementById('sidebar').classList.remove('open');
-  document.getElementById('overlay').style.display = 'none';
-}
-</script>
 </body>
 </html>
