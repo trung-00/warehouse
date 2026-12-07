@@ -18,7 +18,7 @@ function renderTopbar($breadcrumbs = [], $branchLabel = null) {
         $notifStmt = $db->prepare("
             SELECT ma_thong_bao AS id, vai_tro_nhan AS recipient_role, ma_nguoi_nhan AS recipient_id,
                ma_su_co AS incident_id, tieu_de AS title, noi_dung AS message, da_doc AS is_read, ngay_tao AS created_at
-        FROM notifications
+        FROM thong_bao
             WHERE (vai_tro_nhan = ? AND ma_nguoi_nhan IS NULL) OR ma_nguoi_nhan = ?
             ORDER BY ngay_tao DESC LIMIT 5
         ");

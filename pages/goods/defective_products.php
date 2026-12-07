@@ -16,7 +16,7 @@ $warehouse = $param('kho', 20);
 $requestedPage = filter_var($_GET['page'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 1;
 $pageSize = 10;
 $db = getDB();
-$assigned = $db->prepare("SELECT 1 FROM warehouses w JOIN KHO k ON k.MaKho = w.ma_kho
+$assigned = $db->prepare("SELECT 1 FROM danh_muc_kho w JOIN kho k ON k.MaKho = w.ma_kho
     WHERE k.NhanVienPhuTrach = ? AND w.loai_kho = 'loi' LIMIT 1");
 $assigned->execute([$user['id']]);
 $hasDefectWarehouse = (bool)$assigned->fetchColumn();
@@ -28,19 +28,19 @@ $source = "
     FROM (
         SELECT l.MaHangHoa, l.MaKho, SUM(l.SoLuongTon) AS SoLuongTon,
                GROUP_CONCAT(DISTINCT origin.ten_kho ORDER BY origin.ten_kho SEPARATOR ', ') AS origin_names
-        FROM LOHANG l
-        JOIN warehouses destination ON destination.ma_kho = l.MaKho AND destination.loai_kho = 'loi'
-        JOIN KHO k ON k.MaKho = destination.ma_kho
-        LEFT JOIN incidents i ON l.ma_kho_nguon IS NULL
+        FROM lo_hang l
+        JOIN danh_muc_kho destination ON destination.ma_kho = l.MaKho AND destination.loai_kho = 'loi'
+        JOIN kho k ON k.MaKho = destination.ma_kho
+        LEFT JOIN su_co i ON l.ma_kho_nguon IS NULL
             AND i.ma_su_co = CASE WHEN RIGHT(l.MaLo, 3) = '-CL' THEN LEFT(l.MaLo, CHAR_LENGTH(l.MaLo) - 3)
                                   WHEN LEFT(l.MaLo, 3) = 'CL-' THEN SUBSTRING(l.MaLo, 4) END
             AND i.thao_tac_ton_kho = 'move' AND i.trang_thai = 'Hoàn thành'
-        LEFT JOIN warehouses origin ON origin.ma_kho = COALESCE(l.ma_kho_nguon, i.ma_kho)
+        LEFT JOIN danh_muc_kho origin ON origin.ma_kho = COALESCE(l.ma_kho_nguon, i.ma_kho)
         WHERE (k.NhanVienPhuTrach = ? OR origin.ma_kho = ?) AND l.SoLuongTon > 0
         GROUP BY l.MaHangHoa, l.MaKho
     ) stock
-    JOIN warehouses w ON w.ma_kho = stock.MaKho
-    JOIN HANGHOA h ON h.MaHangHoa = stock.MaHangHoa
+    JOIN danh_muc_kho w ON w.ma_kho = stock.MaKho
+    JOIN hang_hoa h ON h.MaHangHoa = stock.MaHangHoa
     WHERE h.LoaiHang = 'Thành phẩm'
 ";
 $filters = '';

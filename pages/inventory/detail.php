@@ -13,7 +13,7 @@ $code = $text($_GET['id'] ?? null);
 $detailUrl = appUrl('/pages/inventory/detail.php') . '?id=' . rawurlencode($code);
 
 $db = getDB();
-$lookup = $db->prepare('SELECT * FROM BIENBAN_KIEMKE WHERE MaBienBanKiemKe = ?');
+$lookup = $db->prepare('SELECT * FROM bien_ban_kiem_ke WHERE MaBienBanKiemKe = ?');
 $lookup->execute([$code]);
 $report = $lookup->fetch();
 if (!$report) {
@@ -77,7 +77,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $pending = $report['TrangThai'] === 'Chờ phê duyệt';
 $itemsQuery = $db->prepare("
     SELECT MatHang, TenHang, TenLo, DonViTinh, TonHeThong, ThucTe
-    FROM CHITIET_BIENBAN_KIEMKE
+    FROM chi_tiet_bien_ban_kiem_ke
     WHERE MaBienBanKiemKe = ? AND ThucTe <> TonHeThong
     ORDER BY ma_chi_tiet
 ");
@@ -86,7 +86,7 @@ $items = $itemsQuery->fetchAll();
 
 $reasonsQuery = $db->prepare("
     SELECT MaNguyenNhan, TenNguyenNhan, MoTaNguyenNhan
-    FROM NGUYENNHAN_CHENHLECH WHERE MaBienBanKiemKe = ? ORDER BY MaNguyenNhan
+    FROM nguyen_nhan_chenh_lech WHERE MaBienBanKiemKe = ? ORDER BY MaNguyenNhan
 ");
 $reasonsQuery->execute([$code]);
 $reasons = $reasonsQuery->fetchAll();

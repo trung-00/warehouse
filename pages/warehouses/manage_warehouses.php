@@ -15,7 +15,7 @@ $query = mb_substr($text($_GET['q'] ?? null), 0, 120);
 $statusOptions = ['on' => 'Hoạt động', 'off' => 'Ngừng hoạt động'];
 $typeOptions = array_map(static fn ($type) => $type['label'], WAREHOUSE_MANAGEMENT_TYPES);
 $areaOptions = array_combine(WAREHOUSE_MANAGEMENT_AREAS, WAREHOUSE_MANAGEMENT_AREAS);
-foreach ($db->query("SELECT DISTINCT KhuVuc FROM KHO WHERE KhuVuc IS NOT NULL AND KhuVuc <> '' ORDER BY KhuVuc")->fetchAll(PDO::FETCH_COLUMN) as $storedArea) {
+foreach ($db->query("SELECT DISTINCT KhuVuc FROM kho WHERE KhuVuc IS NOT NULL AND KhuVuc <> '' ORDER BY KhuVuc")->fetchAll(PDO::FETCH_COLUMN) as $storedArea) {
     $areaOptions[$storedArea] = $storedArea;
 }
 $filters = ['q' => $query];
@@ -115,7 +115,7 @@ $isEditor = in_array($mode, ['add', 'edit'], true);
 if ($mode === 'view') {
     $detail = $db->prepare("
         SELECT h.MaHangHoa, h.TenHangHoa, h.DonViTinh, t.SoLuongTon
-        FROM TONKHO t JOIN HANGHOA h ON h.MaHangHoa = t.MaHangHoa
+        FROM ton_kho t JOIN hang_hoa h ON h.MaHangHoa = t.MaHangHoa
         WHERE t.MaKho = ? AND t.SoLuongTon > 0 ORDER BY h.MaHangHoa
     ");
     $detail->execute([$code]);
@@ -129,7 +129,7 @@ if ($mode === 'view') {
 if ($isEditor) {
     $employees = $db->query("
         SELECT ma_tai_khoan, ten_dang_nhap, ten_nhan_vien
-        FROM users WHERE vai_tro = 'staff' AND dang_hoat_dong = 1
+        FROM tai_khoan WHERE vai_tro = 'staff' AND dang_hoat_dong = 1
         ORDER BY ten_dang_nhap, ma_tai_khoan
     ")->fetchAll();
     if (!$isPost && $selected) {

@@ -36,9 +36,9 @@ try {
     // Cộng tồn của các kho nguyên liệu và thành phẩm. Danh mục vẫn có hàng chưa phát sinh tồn.
     $sql = "SELECT h.MaHangHoa AS code, h.TenHangHoa AS name, h.LoaiHang AS kind,
                    h.DonViTinh AS unit, COALESCE(balance.quantity, 0) AS quantity
-            FROM HANGHOA h LEFT JOIN (
+            FROM hang_hoa h LEFT JOIN (
                 SELECT t.MaHangHoa, SUM(t.SoLuongTon) AS quantity
-                FROM TONKHO t JOIN warehouses w ON w.ma_kho = t.MaKho
+                FROM ton_kho t JOIN danh_muc_kho w ON w.ma_kho = t.MaKho
                 WHERE w.loai_kho IN ('nguyen_lieu', 'thanh_pham') $scope
                 GROUP BY t.MaHangHoa
             ) balance ON balance.MaHangHoa = h.MaHangHoa

@@ -32,12 +32,12 @@ $statusFilter = goodsRequestValue($_GET, 'active');
 
 try {
     $db = getDB();
-    $warehouses = array_column($db->query('SELECT w.ma_kho AS id, w.ten_kho AS name, w.loai_kho AS type FROM warehouses w INNER JOIN KHO k ON k.MaKho = w.ma_kho ORDER BY w.ma_kho')->fetchAll(), null, 'id');
+    $warehouses = array_column($db->query('SELECT w.ma_kho AS id, w.ten_kho AS name, w.loai_kho AS type FROM danh_muc_kho w INNER JOIN kho k ON k.MaKho = w.ma_kho ORDER BY w.ma_kho')->fetchAll(), null, 'id');
     $sql = 'SELECT h.MaHangHoa AS code, h.TenHangHoa AS name, h.LoaiHang AS type_name, h.DonViTinh AS unit,
         h.DungTich AS capacity, h.DangKinhDoanh AS active, t.MaKho AS warehouse, COALESCE(t.SoLuongTon, 0) AS stock,
         COALESCE(t.NgaySanXuatDanhMuc, l.NgaySanXuat) AS made, COALESCE(t.HanSuDungDanhMuc, l.HanSuDung) AS expiry
-        FROM HANGHOA h LEFT JOIN TONKHO t ON t.MaHangHoa = h.MaHangHoa
-        LEFT JOIN LOHANG l ON l.MaLo = (SELECT ll.MaLo FROM LOHANG ll
+        FROM hang_hoa h LEFT JOIN ton_kho t ON t.MaHangHoa = h.MaHangHoa
+        LEFT JOIN lo_hang l ON l.MaLo = (SELECT ll.MaLo FROM lo_hang ll
             WHERE ll.MaHangHoa = t.MaHangHoa AND ll.MaKho = t.MaKho
             ORDER BY (ll.SoLuongTon > 0) DESC, ll.HanSuDung, ll.MaLo LIMIT 1)';
     // Với chế độ danh sách, lấy dữ liệu rồi lọc theo các tiêu chí đã chọn.
@@ -84,7 +84,7 @@ try {
             }
             $_SESSION['goods_notice'] = 'Đã xóa hàng hóa.';
         } elseif ($mode === 'view' && $action === 'stop') {
-            $stmt = $db->prepare('UPDATE HANGHOA SET DangKinhDoanh = 0 WHERE MaHangHoa = ?');
+            $stmt = $db->prepare('UPDATE hang_hoa SET DangKinhDoanh = 0 WHERE MaHangHoa = ?');
             $stmt->execute([$code]);
             $_SESSION['goods_notice'] = 'Đã chuyển hàng hóa sang Ngừng kinh doanh.';
         } else {

@@ -12,7 +12,7 @@ unset($_SESSION['inventory_review_notice']);
 
 $reports = getDB()->query("
     SELECT MaBienBanKiemKe, MaKeHoachKiemKe, TenKeHoachKiemKe, PhamViKiemKe
-    FROM BIENBAN_KIEMKE
+    FROM bien_ban_kiem_ke
     WHERE TrangThai = 'Chờ phê duyệt'
     ORDER BY NgayLap DESC, MaBienBanKiemKe DESC
 ")->fetchAll();

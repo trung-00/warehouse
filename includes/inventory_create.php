@@ -8,7 +8,7 @@ function inventoryPlan(PDO $db, string $code, bool $lock = false): ?array
     $stmt = $db->prepare("
         SELECT k.MaKeHoachKiemKe, k.TenKeHoachKiemKe, k.PhamViKiemKe, k.MaKho,
                k.TrangThai, k.NgayDuKien, w.ten_kho AS TenKho
-        FROM KEHOACH_KIEMKE k JOIN warehouses w ON w.ma_kho = k.MaKho
+        FROM ke_hoach_kiem_ke k JOIN danh_muc_kho w ON w.ma_kho = k.MaKho
         WHERE k.MaKeHoachKiemKe = ?
     " . ($lock ? ' FOR UPDATE' : ''));
     $stmt->execute([$code]);
@@ -19,9 +19,9 @@ function inventoryPlanItems(PDO $db, array $plan, bool $lock = false): array
 {
     $stmt = $db->prepare("
         SELECT d.MaLo, d.MaHangHoa, h.TenHangHoa, h.DonViTinh, l.SoLuongTon AS TonHeThong
-        FROM CHITIET_KEHOACH_KIEMKE d
-        JOIN HANGHOA h ON h.MaHangHoa = d.MaHangHoa
-        LEFT JOIN LOHANG l ON l.MaLo = d.MaLo AND l.MaHangHoa = d.MaHangHoa AND l.MaKho = ?
+        FROM chi_tiet_ke_hoach_kiem_ke d
+        JOIN hang_hoa h ON h.MaHangHoa = d.MaHangHoa
+        LEFT JOIN lo_hang l ON l.MaLo = d.MaLo AND l.MaHangHoa = d.MaHangHoa AND l.MaKho = ?
         WHERE d.MaKeHoachKiemKe = ?
         ORDER BY d.ma_chi_tiet
     " . ($lock ? ' FOR UPDATE' : ''));
@@ -89,13 +89,13 @@ function createInventoryReport(PDO $db, array $user, string $planCode, array $sn
 
         $sequence = $db->query("
             SELECT COALESCE(MAX(CAST(SUBSTRING(MaBienBanKiemKe, 5) AS UNSIGNED)), 0)
-            FROM BIENBAN_KIEMKE WHERE MaBienBanKiemKe REGEXP '^BBKK[0-9]+$'
+            FROM bien_ban_kiem_ke WHERE MaBienBanKiemKe REGEXP '^BBKK[0-9]+$'
         ");
         $code = warehouseNumberedCode('BBKK', (int)$sequence->fetchColumn() + 1);
         $status = $hasDiscrepancy ? 'Có chênh lệch' : 'Chờ phê duyệt';
 
         $report = $db->prepare("
-            INSERT INTO BIENBAN_KIEMKE
+            INSERT INTO bien_ban_kiem_ke
                 (MaBienBanKiemKe, MaKeHoachKiemKe, TenKeHoachKiemKe, PhamViKiemKe,
                  MaKho, NgayLap, ThoiDiemChotTon, NguoiLap, TrangThai, GhiChu)
             VALUES (?, ?, ?, ?, ?, NOW(), ?, ?, ?, ?)
@@ -105,14 +105,14 @@ function createInventoryReport(PDO $db, array $user, string $planCode, array $sn
             $plan['MaKho'], $snapshot['taken_at'], $user['name'], $status, $note === '' ? null : $note,
         ]);
         $detail = $db->prepare("
-            INSERT INTO CHITIET_BIENBAN_KIEMKE
+            INSERT INTO chi_tiet_bien_ban_kiem_ke
                 (MaBienBanKiemKe, MatHang, TenHang, TenLo, DonViTinh, TonHeThong, ThucTe, ChenhLech)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ");
         foreach ($details as $detailRow) {
             $detail->execute([$code, ...$detailRow]);
         }
-        $savePlan = $db->prepare("UPDATE KEHOACH_KIEMKE SET TrangThai = 'Đã thực hiện' WHERE MaKeHoachKiemKe = ?");
+        $savePlan = $db->prepare("UPDATE ke_hoach_kiem_ke SET TrangThai = 'Đã thực hiện' WHERE MaKeHoachKiemKe = ?");
         $savePlan->execute([$planCode]);
 
         $recipient = $hasDiscrepancy ? 'manager' : 'director';

@@ -20,7 +20,7 @@ try {
     $notifStmt = $db->prepare("
         SELECT ma_thong_bao AS id, vai_tro_nhan AS recipient_role, ma_nguoi_nhan AS recipient_id,
                ma_su_co AS incident_id, tieu_de AS title, noi_dung AS message, da_doc AS is_read, ngay_tao AS created_at
-        FROM notifications
+        FROM thong_bao
         WHERE vai_tro_nhan = ? OR ma_nguoi_nhan = ?
         ORDER BY ngay_tao DESC LIMIT 5
     ");
@@ -30,7 +30,7 @@ try {
     // Lấy danh sách kho dùng để chia hàng hóa thành từng nhóm khi hiển thị.
     $whRows = $db->query("
         SELECT ma_kho AS id, ten_kho AS name, loai_kho AS type
-        FROM warehouses
+        FROM danh_muc_kho
         WHERE loai_kho IN ('nguyen_lieu', 'thanh_pham')
         ORDER BY loai_kho ASC, ma_kho ASC
     ")->fetchAll(PDO::FETCH_ASSOC);
@@ -46,9 +46,9 @@ try {
             DATE_FORMAT(MIN(l.NgaySanXuat), '%d/%m/%Y') AS nsx,
             DATE_FORMAT(MIN(l.HanSuDung), '%d/%m/%Y') AS hsd,
             DATEDIFF(MIN(l.HanSuDung), CURDATE()) AS days_left
-        FROM TONKHO t
-        INNER JOIN HANGHOA h ON t.MaHangHoa = h.MaHangHoa
-        LEFT JOIN LOHANG l ON l.MaKho = t.MaKho AND l.MaHangHoa = t.MaHangHoa AND l.SoLuongTon > 0
+        FROM ton_kho t
+        INNER JOIN hang_hoa h ON t.MaHangHoa = h.MaHangHoa
+        LEFT JOIN lo_hang l ON l.MaKho = t.MaKho AND l.MaHangHoa = t.MaHangHoa AND l.SoLuongTon > 0
         WHERE t.MaKho = ?
         GROUP BY t.MaHangHoa, h.TenHangHoa, h.DonViTinh, t.SoLuongTon, t.TonToiThieu, t.TonToiDa
         ORDER BY t.MaHangHoa ASC

@@ -21,17 +21,17 @@ $items = $plans = $scopes = [];
 if ($code !== '') {
     $lookup = $db->prepare("
         SELECT MaKeHoachKiemKe, TenKeHoachKiemKe, PhamViKiemKe, MaKho, TrangThai
-        FROM KEHOACH_KIEMKE WHERE MaKeHoachKiemKe = ?
+        FROM ke_hoach_kiem_ke WHERE MaKeHoachKiemKe = ?
     ");
     $lookup->execute([$code]);
     $plan = $lookup->fetch();
     if ($plan) {
         $details = $db->prepare("
             SELECT d.MaHangHoa, h.TenHangHoa, d.MaLo, u.ten_nhan_vien
-            FROM CHITIET_KEHOACH_KIEMKE d
-            JOIN HANGHOA h ON h.MaHangHoa = d.MaHangHoa
-            JOIN LOHANG l ON l.MaLo = d.MaLo AND l.MaHangHoa = d.MaHangHoa AND l.MaKho = ?
-            LEFT JOIN users u ON u.ma_tai_khoan = d.ma_nguoi_duoc_phan_cong
+            FROM chi_tiet_ke_hoach_kiem_ke d
+            JOIN hang_hoa h ON h.MaHangHoa = d.MaHangHoa
+            JOIN lo_hang l ON l.MaLo = d.MaLo AND l.MaHangHoa = d.MaHangHoa AND l.MaKho = ?
+            LEFT JOIN tai_khoan u ON u.ma_tai_khoan = d.ma_nguoi_duoc_phan_cong
                 AND u.vai_tro = 'stocktaking' AND u.dang_hoat_dong = 1
             WHERE d.MaKeHoachKiemKe = ?
             ORDER BY d.ma_chi_tiet
@@ -44,7 +44,7 @@ if ($code !== '') {
 } else {
     $plans = $db->query("
         SELECT MaKeHoachKiemKe, TenKeHoachKiemKe, PhamViKiemKe
-        FROM KEHOACH_KIEMKE
+        FROM ke_hoach_kiem_ke
         ORDER BY TrangThai, NgayTao DESC, MaKeHoachKiemKe
     ")->fetchAll();
     $scopes = array_unique(array_column($plans, 'PhamViKiemKe'));

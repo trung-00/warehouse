@@ -22,9 +22,9 @@ function readPurchaseOrder($row) {
 // Đọc tất cả đơn hoặc lọc theo mã người lập kế hoạch nếu có truyền vào.
 function listPurchaseOrders($db, $plannerId = null) {
     if ($plannerId === null) {
-        $stmt = $db->query('SELECT * FROM purchase_orders ORDER BY ma_don_mua DESC');
+        $stmt = $db->query('SELECT * FROM don_mua_hang ORDER BY ma_don_mua DESC');
     } else {
-        $stmt = $db->prepare('SELECT * FROM purchase_orders WHERE ma_nguoi_lap = ? ORDER BY ma_don_mua DESC');
+        $stmt = $db->prepare('SELECT * FROM don_mua_hang WHERE ma_nguoi_lap = ? ORDER BY ma_don_mua DESC');
         $stmt->execute([$plannerId]);
     }
     return array_map('readPurchaseOrder', $stmt->fetchAll());

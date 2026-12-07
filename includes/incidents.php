@@ -75,10 +75,10 @@ function readIncidents(PDO $db, array $user, string $id, array $filters): array
                h.DonViTinh AS lot_unit,
                COALESCE(l.HanSuDung, i.han_su_dung) < CURDATE() AS lot_expired,
                DATEDIFF(i.han_su_dung, i.ngay_bao_cao) AS days_at_report
-        FROM incidents i
-        JOIN warehouses w ON w.ma_kho = i.ma_kho
-        LEFT JOIN LOHANG l ON i.han_su_dung IS NOT NULL AND l.MaLo = i.ma_lo AND l.MaKho = i.ma_kho
-        LEFT JOIN HANGHOA h ON h.MaHangHoa = l.MaHangHoa
+        FROM su_co i
+        JOIN danh_muc_kho w ON w.ma_kho = i.ma_kho
+        LEFT JOIN lo_hang l ON i.han_su_dung IS NOT NULL AND l.MaLo = i.ma_lo AND l.MaKho = i.ma_kho
+        LEFT JOIN hang_hoa h ON h.MaHangHoa = l.MaHangHoa
         $where
         ORDER BY $order
     ");
@@ -90,8 +90,8 @@ function incidentWarehouseCounts(PDO $db): array
 {
     return $db->query("
         SELECT w.ma_kho, w.ten_kho, COUNT(i.ma_su_co) AS open_count
-        FROM warehouses w
-        LEFT JOIN incidents i ON i.ma_kho = w.ma_kho AND i.trang_thai <> 'Hoàn thành'
+        FROM danh_muc_kho w
+        LEFT JOIN su_co i ON i.ma_kho = w.ma_kho AND i.trang_thai <> 'Hoàn thành'
         GROUP BY w.ma_kho, w.ten_kho
         ORDER BY w.ten_kho, w.ma_kho
     ")->fetchAll();
@@ -101,9 +101,9 @@ function incidentLots(PDO $db, ?string $warehouseId): array
 {
     $stmt = $db->prepare("
         SELECT l.MaLo, l.HanSuDung, l.SoLuongTon, h.TenHangHoa, h.DonViTinh, w.loai_kho AS warehouse_type
-        FROM LOHANG l
-        JOIN HANGHOA h ON h.MaHangHoa = l.MaHangHoa
-        JOIN warehouses w ON w.ma_kho = l.MaKho
+        FROM lo_hang l
+        JOIN hang_hoa h ON h.MaHangHoa = l.MaHangHoa
+        JOIN danh_muc_kho w ON w.ma_kho = l.MaKho
         WHERE l.MaKho = ? AND l.SoLuongTon > 0 AND w.loai_kho IN ('thanh_pham', 'nguyen_lieu')
         ORDER BY h.TenHangHoa, l.HanSuDung, l.MaLo
     ");
@@ -126,43 +126,27 @@ function incidentProductGroup(string $warehouseType, string $name): string
 }
 
 // Mỗi hướng xử lý ghi rõ tác động lên tồn để áp dụng khi quản lý nghiệm thu.
-function incidentSolutionOptions(array $incident): array
+function incidentSolutionOptions(PDO $db, array $incident): array
 {
-    switch ($incident['incident_name']) {
-        case 'Rò rỉ nước':
-        case 'Móp méo':
-            return [
-                'Chuyển vào kho thành phẩm lỗi' => 'move',
-                'Kiểm tra và thay thế bao bì nếu bảo đảm chất lượng' => 'none',
-                'Tiêu hủy hàng hóa' => 'deduct',
-            ];
-        case 'Gần hết hạn':
-            return [
-                'Ưu tiên xuất kho' => 'export',
-                'Đề xuất giảm giá' => 'none',
-                'Đề xuất thanh lý hàng hóa' => 'deduct',
-            ];
-        case 'Hết hạn':
-            $group = $incident['product_type'];
-            if ($group === 'Thành phẩm') {
-                $group = incidentProductGroup('thanh_pham', $incident['batch_name']);
-            }
-            if ($group === 'Nước lọc') {
-                return [
-                    'Chuyển giao cho bên thứ ba đủ điều kiện để xử lý, tái chế hoặc sử dụng phi thực phẩm' => 'deduct',
-                    'Tiêu hủy hàng hóa (trường hợp không đủ điều kiện chuyển giao)' => 'deduct',
-                ];
-            }
-            if ($group === 'Nước ngọt') {
-                return ['Chuyển vào kho thành phẩm lỗi để cách ly và chờ xử lý' => 'move'];
-            }
-            return [
-                'Chuyển vào kho lỗi để cách ly và chờ xử lý' => 'move',
-                'Tiêu hủy hàng hóa' => 'deduct',
-            ];
-        default:
-            return [];
+    $type = $incident['incident_name'];
+    $group = '';
+    if ($type === 'Hết hạn') {
+        $productGroup = $incident['product_type'];
+        if ($productGroup === 'Thành phẩm') {
+            $productGroup = incidentProductGroup('thanh_pham', $incident['batch_name']);
+        }
+        if (in_array($productGroup, ['Nước lọc', 'Nước ngọt'], true)) {
+            $group = $productGroup;
+        }
     }
+    $stmt = $db->prepare('
+        SELECT h.ten_huong_xu_ly, h.thao_tac_ton_kho
+        FROM quy_tac_huong_xu_ly r JOIN huong_xu_ly h USING (ma_huong_xu_ly)
+        WHERE r.loai_su_co = ? AND r.nhom_hang = ?
+        ORDER BY r.thu_tu
+    ');
+    $stmt->execute([$type, $group]);
+    return $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
 }
 
 function incidentNotify(PDO $db, string $role, ?string $recipient, string $id, string $title, string $message): void
@@ -175,7 +159,7 @@ function incidentNotify(PDO $db, string $role, ?string $recipient, string $id, s
 function incidentQuarantineWarehouse(PDO $db): string
 {
     $destination = $db->query("
-        SELECT k.MaKho FROM KHO k JOIN warehouses w ON w.ma_kho = k.MaKho
+        SELECT k.MaKho FROM kho k JOIN danh_muc_kho w ON w.ma_kho = k.MaKho
         WHERE w.loai_kho = 'loi' AND k.TrangThaiKho = 'Hoạt động' AND k.TrangThai = 'Hoạt động'
         ORDER BY k.MaKho LIMIT 1 FOR UPDATE
     ")->fetchColumn();
@@ -211,9 +195,9 @@ function createIncident(PDO $db, array $user, array $input): string
             $stmt = $db->prepare("
                 SELECT l.MaLo, l.HanSuDung, l.SoLuongTon, h.TenHangHoa, h.DonViTinh, w.loai_kho AS type, w.ten_kho AS name,
                        NOW() AS thoi_gian_bao_cao, DATEDIFF(l.HanSuDung, CURDATE()) AS so_ngay_con
-                FROM LOHANG l
-                JOIN HANGHOA h ON h.MaHangHoa = l.MaHangHoa
-                JOIN warehouses w ON w.ma_kho = l.MaKho
+                FROM lo_hang l
+                JOIN hang_hoa h ON h.MaHangHoa = l.MaHangHoa
+                JOIN danh_muc_kho w ON w.ma_kho = l.MaKho
                 WHERE l.MaLo = ? AND l.MaKho = ? AND w.loai_kho IN ('thanh_pham', 'nguyen_lieu')
                 FOR UPDATE
             ");
@@ -236,10 +220,10 @@ function createIncident(PDO $db, array $user, array $input): string
                 throw new DomainException('Hạn sử dụng của lô phải trước ngày báo cáo.');
             }
 
-            $last = $db->query("SELECT MAX(CAST(SUBSTRING(ma_su_co, 3) AS UNSIGNED)) FROM incidents WHERE ma_su_co REGEXP '^SC[0-9]+$'")->fetchColumn();
+            $last = $db->query("SELECT MAX(CAST(SUBSTRING(ma_su_co, 3) AS UNSIGNED)) FROM su_co WHERE ma_su_co REGEXP '^SC[0-9]+$'")->fetchColumn();
             $id = warehouseNumberedCode('SC', (int)$last + 1);
             $insert = $db->prepare("
-                INSERT INTO incidents (
+                INSERT INTO su_co (
                     ma_su_co, ngay_bao_cao, loai_hang, ma_lo, ten_lo, don_vi_tinh, ma_kho,
                     ten_su_co, so_luong_anh_huong, mo_ta, ma_nguoi_bao_cao, han_su_dung, ngay_tao
                 ) VALUES (?, DATE(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -280,7 +264,7 @@ function changeIncident(PDO $db, array $user, string $action, array $input): str
     $id = incidentValue($input, 'incident_id');
     $db->beginTransaction();
     try {
-        $stmt = $db->prepare('SELECT ' . INCIDENT_COLUMNS . ' FROM incidents i WHERE i.ma_su_co = ? FOR UPDATE');
+        $stmt = $db->prepare('SELECT ' . INCIDENT_COLUMNS . ' FROM su_co i WHERE i.ma_su_co = ? FOR UPDATE');
         $stmt->execute([$id]);
         $incident = $stmt->fetch();
         if (!$incident || ($action === 'report_complete' && (
@@ -293,7 +277,7 @@ function changeIncident(PDO $db, array $user, string $action, array $input): str
         }
         switch ($action) {
             case 'assign_solution':
-                $options = incidentSolutionOptions($incident);
+                $options = incidentSolutionOptions($db, $incident);
                 $solution = incidentValue($input, 'solution');
                 if (!isset($options[$solution])) {
                     throw new DomainException('Vui lòng chọn hướng xử lý hợp lệ.');
@@ -302,7 +286,7 @@ function changeIncident(PDO $db, array $user, string $action, array $input): str
                     incidentQuarantineWarehouse($db);
                 }
                 $stmt = $db->prepare("
-                    UPDATE incidents SET giai_phap = ?, thao_tac_ton_kho = ?, ghi_chu_xu_ly = ?, ma_nguoi_xu_ly = ?,
+                    UPDATE su_co SET giai_phap = ?, thao_tac_ton_kho = ?, ghi_chu_xu_ly = ?, ma_nguoi_xu_ly = ?,
                         trang_thai = 'Đang thực hiện' WHERE ma_su_co = ?
                 ");
                 $stmt->execute([$solution, $options[$solution], incidentValue($input, 'solution_note'), $user['id'], $id]);
@@ -314,7 +298,7 @@ function changeIncident(PDO $db, array $user, string $action, array $input): str
                 if ($result === '' || mb_strlen($result) > 4000) {
                     throw new DomainException('Vui lòng nhập kết quả xử lý thực tế (tối đa 4.000 ký tự).');
                 }
-                $stmt = $db->prepare("UPDATE incidents SET trang_thai = 'Chờ xác nhận', ghi_chu_hoan_thanh = ? WHERE ma_su_co = ?");
+                $stmt = $db->prepare("UPDATE su_co SET trang_thai = 'Chờ xác nhận', ghi_chu_hoan_thanh = ? WHERE ma_su_co = ?");
                 $stmt->execute([$result, $id]);
                 incidentNotify($db, 'manager', null, $id, "Báo hoàn thành xử lý [$id]",
                     "{$user['name']} đã báo hoàn thành. Vui lòng kiểm tra và xác nhận.");
@@ -326,7 +310,7 @@ function changeIncident(PDO $db, array $user, string $action, array $input): str
                     throw new DomainException('Vui lòng nhập lý do yêu cầu xử lý lại (tối đa 4.000 ký tự).');
                 }
                 $stmt = $db->prepare("
-                    UPDATE incidents SET trang_thai = 'Đang thực hiện', ly_do_tu_choi = ?, ghi_chu_hoan_thanh = NULL WHERE ma_su_co = ?
+                    UPDATE su_co SET trang_thai = 'Đang thực hiện', ly_do_tu_choi = ?, ghi_chu_hoan_thanh = NULL WHERE ma_su_co = ?
                 ");
                 $stmt->execute([$reason, $id]);
                 incidentNotify($db, 'staff', $incident['reported_by'], $id, "Yêu cầu xử lý lại sự cố [$id]", $reason);
@@ -338,7 +322,7 @@ function changeIncident(PDO $db, array $user, string $action, array $input): str
                 }
                 $deducted = applyIncidentStock($db, $incident);
                 $stmt = $db->prepare("
-                    UPDATE incidents SET trang_thai = 'Hoàn thành', so_luong_da_tru = ?, ma_nguoi_xu_ly = ? WHERE ma_su_co = ?
+                    UPDATE su_co SET trang_thai = 'Hoàn thành', so_luong_da_tru = ?, ma_nguoi_xu_ly = ? WHERE ma_su_co = ?
                 ");
                 $stmt->execute([$deducted, $user['id'], $id]);
                 $message = 'Đã nghiệm thu. ' . incidentStockMessage($incident, $deducted, true);
@@ -367,7 +351,7 @@ function applyIncidentStock(PDO $db, array $incident): ?int
 
     $stmt = $db->prepare("
         SELECT l.MaHangHoa, l.HanSuDung, l.NgaySanXuat, l.SoLuongTon, h.DonViTinh
-        FROM LOHANG l JOIN HANGHOA h ON h.MaHangHoa = l.MaHangHoa
+        FROM lo_hang l JOIN hang_hoa h ON h.MaHangHoa = l.MaHangHoa
         WHERE l.MaLo = ? AND l.MaKho = ? FOR UPDATE
     ");
     $stmt->execute([$incident['batch_code'], $incident['warehouse_id']]);
@@ -384,20 +368,20 @@ function applyIncidentStock(PDO $db, array $incident): ?int
     }
 
     $stmt = $db->prepare("
-        UPDATE TONKHO SET SoLuongTon = SoLuongTon - ?
+        UPDATE ton_kho SET SoLuongTon = SoLuongTon - ?
         WHERE MaKho = ? AND MaHangHoa = ? AND SoLuongTon >= ?
     ");
     $stmt->execute([$quantity, $incident['warehouse_id'], $lot['MaHangHoa'], $quantity]);
     if ($stmt->rowCount() !== 1) {
         throw new DomainException('Tổng tồn của mặt hàng tại kho không đủ để cập nhật sự cố.');
     }
-    $stmt = $db->prepare('UPDATE LOHANG SET SoLuongTon = SoLuongTon - ? WHERE MaLo = ?');
+    $stmt = $db->prepare('UPDATE lo_hang SET SoLuongTon = SoLuongTon - ? WHERE MaLo = ?');
     $stmt->execute([$quantity, $incident['batch_code']]);
 
     if ($incident['stock_action'] === 'move') {
         $destination = incidentQuarantineWarehouse($db);
         $stmt = $db->prepare("
-            INSERT INTO LOHANG (MaLo, MaHangHoa, NgayNhap, NgaySanXuat, HanSuDung, SoLuongTon, MaKho, ma_kho_nguon)
+            INSERT INTO lo_hang (MaLo, MaHangHoa, NgayNhap, NgaySanXuat, HanSuDung, SoLuongTon, MaKho, ma_kho_nguon)
             VALUES (?, ?, NOW(), ?, ?, ?, ?, ?)
         ");
         $stmt->execute([
@@ -405,7 +389,7 @@ function applyIncidentStock(PDO $db, array $incident): ?int
             $lot['HanSuDung'], $quantity, $destination, $incident['warehouse_id'],
         ]);
         $stmt = $db->prepare("
-            INSERT INTO TONKHO (MaKho, MaHangHoa, SoLuongTon) VALUES (?, ?, ?)
+            INSERT INTO ton_kho (MaKho, MaHangHoa, SoLuongTon) VALUES (?, ?, ?)
             ON DUPLICATE KEY UPDATE SoLuongTon = SoLuongTon + VALUES(SoLuongTon)
         ");
         $stmt->execute([$destination, $lot['MaHangHoa'], $quantity]);

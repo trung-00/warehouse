@@ -11,7 +11,7 @@ function applyInventoryAdjustments(PDO $db, array $report): void
 {
     $details = $db->prepare("
         SELECT MatHang, TenLo, TonHeThong, ThucTe
-        FROM CHITIET_BIENBAN_KIEMKE
+        FROM chi_tiet_bien_ban_kiem_ke
         WHERE MaBienBanKiemKe = ? AND ThucTe <> TonHeThong
         ORDER BY MatHang, TenLo
         FOR UPDATE
@@ -20,12 +20,12 @@ function applyInventoryAdjustments(PDO $db, array $report): void
     $changes = $details->fetchAll();
 
     $findLots = $db->prepare("
-        SELECT MaLo, SoLuongTon FROM LOHANG
+        SELECT MaLo, SoLuongTon FROM lo_hang
         WHERE MaHangHoa = ? AND MaKho = ? ORDER BY MaLo FOR UPDATE
     ");
-    $updateLot = $db->prepare('UPDATE LOHANG SET SoLuongTon = ? WHERE MaLo = ?');
+    $updateLot = $db->prepare('UPDATE lo_hang SET SoLuongTon = ? WHERE MaLo = ?');
     $updateTotal = $db->prepare("
-        INSERT INTO TONKHO (MaKho, MaHangHoa, SoLuongTon) VALUES (?, ?, ?)
+        INSERT INTO ton_kho (MaKho, MaHangHoa, SoLuongTon) VALUES (?, ?, ?)
         ON DUPLICATE KEY UPDATE SoLuongTon = VALUES(SoLuongTon)
     ");
     $recordChange = $db->prepare("
@@ -66,7 +66,7 @@ function reviewInventoryReport(PDO $db, string $code, array $reviewer, bool $app
 {
     $db->beginTransaction();
     try {
-        $lookup = $db->prepare('SELECT MaBienBanKiemKe, MaKho, TrangThai FROM BIENBAN_KIEMKE WHERE MaBienBanKiemKe = ? FOR UPDATE');
+        $lookup = $db->prepare('SELECT MaBienBanKiemKe, MaKho, TrangThai FROM bien_ban_kiem_ke WHERE MaBienBanKiemKe = ? FOR UPDATE');
         $lookup->execute([$code]);
         $report = $lookup->fetch();
         if (!$report || $report['TrangThai'] !== 'Chờ phê duyệt') {
@@ -78,7 +78,7 @@ function reviewInventoryReport(PDO $db, string $code, array $reviewer, bool $app
         }
         $status = $approve ? 'Đã phê duyệt' : 'Từ chối';
         $save = $db->prepare("
-            UPDATE BIENBAN_KIEMKE
+            UPDATE bien_ban_kiem_ke
             SET TrangThai = ?, NguoiDuyet = ?, ThoiGianDuyet = NOW(),
                 YKienChiDao = ?, LyDoTuChoi = ?, NoiDungLyDoKhac = ?
             WHERE MaBienBanKiemKe = ?

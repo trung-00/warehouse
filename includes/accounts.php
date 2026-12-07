@@ -56,7 +56,7 @@ function saveManagedAccount(PDO $db, string $actorId, string $action, string $ta
         // Khóa tài khoản thao tác và tài khoản đích để kiểm tra quyền ngay trước khi lưu.
         $stmt = $db->prepare('
             SELECT ma_tai_khoan AS id, vai_tro AS role, dang_hoat_dong AS is_active
-            FROM users WHERE ma_tai_khoan IN (?, ?) ORDER BY ma_tai_khoan FOR UPDATE
+            FROM tai_khoan WHERE ma_tai_khoan IN (?, ?) ORDER BY ma_tai_khoan FOR UPDATE
         ');
         $stmt->execute([$actorId, $add ? $actorId : $targetId]);
         $accounts = array_column($stmt->fetchAll(), null, 'id');
@@ -72,7 +72,7 @@ function saveManagedAccount(PDO $db, string $actorId, string $action, string $ta
             throw new DomainException('Không thể đổi vai trò hoặc ngừng hoạt động tài khoản đang đăng nhập.');
         }
         if ($action !== 'deactivate' && $warehouseId !== null) {
-            $stmt = $db->prepare('SELECT ma_kho FROM warehouses WHERE ma_kho = ?');
+            $stmt = $db->prepare('SELECT ma_kho FROM danh_muc_kho WHERE ma_kho = ?');
             $stmt->execute([$warehouseId]);
             if (!$stmt->fetchColumn()) {
                 throw new DomainException('Kho phụ trách không tồn tại.');
@@ -81,17 +81,17 @@ function saveManagedAccount(PDO $db, string $actorId, string $action, string $ta
         if ($add) {
             $id = 'TK' . strtoupper(bin2hex(random_bytes(6)));
             $stmt = $db->prepare('
-                INSERT INTO users (ma_tai_khoan, ten_nhan_vien, ten_dang_nhap, mat_khau, vai_tro, ma_kho, dang_hoat_dong)
+                INSERT INTO tai_khoan (ma_tai_khoan, ten_nhan_vien, ten_dang_nhap, mat_khau, vai_tro, ma_kho, dang_hoat_dong)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             ');
             $stmt->execute([$id, $name, $username, $hash, $role, $warehouseId, $active]);
             $notice = 'Đã thêm tài khoản ' . $id . '.';
         } elseif ($action === 'edit') {
-            $stmt = $db->prepare('UPDATE users SET ten_nhan_vien = ?, vai_tro = ?, ma_kho = ?, dang_hoat_dong = ? WHERE ma_tai_khoan = ?');
+            $stmt = $db->prepare('UPDATE tai_khoan SET ten_nhan_vien = ?, vai_tro = ?, ma_kho = ?, dang_hoat_dong = ? WHERE ma_tai_khoan = ?');
             $stmt->execute([$name, $role, $warehouseId, $active, $target['id']]);
             $notice = 'Đã cập nhật tài khoản ' . $target['id'] . '.';
         } else {
-            $stmt = $db->prepare('UPDATE users SET dang_hoat_dong = 0 WHERE ma_tai_khoan = ?');
+            $stmt = $db->prepare('UPDATE tai_khoan SET dang_hoat_dong = 0 WHERE ma_tai_khoan = ?');
             $stmt->execute([$target['id']]);
             $notice = 'Đã ngừng hoạt động tài khoản ' . $target['id'] . '.';
         }
@@ -100,7 +100,7 @@ function saveManagedAccount(PDO $db, string $actorId, string $action, string $ta
     } catch (Throwable $exception) {
         $db->rollBack();
         if ($add && $exception instanceof PDOException && ($exception->errorInfo[1] ?? null) === 1062) {
-            $stmt = $db->prepare('SELECT 1 FROM users WHERE ten_dang_nhap = ?');
+            $stmt = $db->prepare('SELECT 1 FROM tai_khoan WHERE ten_dang_nhap = ?');
             $stmt->execute([$username]);
             if ($stmt->fetchColumn()) {
                 throw new DomainException('Tên đăng nhập đã tồn tại.');

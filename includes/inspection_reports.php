@@ -18,10 +18,10 @@ function inspectionRequestSummary(): string
                GROUP_CONCAT(DISTINCT c.ten_kho ORDER BY c.ten_kho SEPARATOR ', ') AS warehouse,
                GROUP_CONCAT(DISTINCT r.nguon_nhap ORDER BY r.nguon_nhap SEPARATOR ', ') AS origin,
                COUNT(DISTINCT CASE WHEN k.ma_lo IS NULL THEN c.ma_lo END) AS pending
-        FROM stock_receipts r
-        JOIN stock_receipt_lines c ON c.ma_phieu_nhap = r.ma_phieu_nhap AND c.so_luong_thuc_nhan > 0
+        FROM phieu_nhap_kho r
+        JOIN chi_tiet_phieu_nhap_kho c ON c.ma_phieu_nhap = r.ma_phieu_nhap AND c.so_luong_thuc_nhan > 0
         LEFT JOIN ({$requests}) q ON q.code = r.ma_phieu_yeu_cau
-        LEFT JOIN chi_tiet_kiem_dinh_lo k ON k.ma_lo = c.ma_lo
+        LEFT JOIN chi_tiet_bien_ban_kiem_dinh k ON k.ma_lo = c.ma_lo
         WHERE c.ma_lo IS NOT NULL AND c.ma_lo <> ''
         GROUP BY r.ma_phieu_yeu_cau
     ";
@@ -71,9 +71,9 @@ function pendingInspectionLots(PDO $db, string $request, array $selected = []): 
     }
     $stmt = $db->prepare("
         SELECT c.ma_phieu_nhap, c.so_thu_tu, c.ma_lo, c.ma_hang_hoa, c.ten_hang_hoa, c.don_vi_tinh, c.so_luong_thuc_nhan
-        FROM stock_receipt_lines c JOIN stock_receipts r ON r.ma_phieu_nhap = c.ma_phieu_nhap
+        FROM chi_tiet_phieu_nhap_kho c JOIN phieu_nhap_kho r ON r.ma_phieu_nhap = c.ma_phieu_nhap
         WHERE r.ma_phieu_yeu_cau = ? AND c.so_luong_thuc_nhan > 0 AND c.ma_lo IS NOT NULL AND c.ma_lo <> ''
-          AND NOT EXISTS (SELECT 1 FROM chi_tiet_kiem_dinh_lo k WHERE k.ma_lo = c.ma_lo)
+          AND NOT EXISTS (SELECT 1 FROM chi_tiet_bien_ban_kiem_dinh k WHERE k.ma_lo = c.ma_lo)
         {$condition} ORDER BY c.ma_phieu_nhap, c.so_thu_tu
     " . ($selected ? ' FOR UPDATE' : ''));
     $stmt->execute([$request, ...$selected]);
@@ -106,13 +106,13 @@ function createLotInspection(PDO $db, string $actor, string $request, array $sel
             throw new DomainException('Có lô đã được kiểm định hoặc không thuộc phiếu này. Vui lòng kiểm tra lại danh sách.');
         }
         $stmt = $db->prepare("
-            INSERT INTO inspection_reports (nhom_don_hang, ma_phieu_yeu_cau, ma_nguoi_lap, ket_qua_chung, tinh_trang_chat_luong, ngay_hoan_tat)
+            INSERT INTO bien_ban_kiem_dinh (nhom_don_hang, ma_phieu_yeu_cau, ma_nguoi_lap, ket_qua_chung, tinh_trang_chat_luong, ngay_hoan_tat)
             VALUES ('[]', ?, ?, ?, ?, NOW())
         ");
         $stmt->execute([$request, $actor, $overall, $quality]);
         $id = (int)$db->lastInsertId();
         $stmt = $db->prepare("
-            INSERT INTO chi_tiet_kiem_dinh_lo (ma_bien_ban, ma_phieu_nhap, so_thu_tu, ma_lo, ket_qua, ghi_chu)
+            INSERT INTO chi_tiet_bien_ban_kiem_dinh (ma_bien_ban, ma_phieu_nhap, so_thu_tu, ma_lo, ket_qua, ghi_chu)
             VALUES (?, ?, ?, ?, ?, ?)
         ");
         foreach ($lots as $code => $lot) {
@@ -133,8 +133,8 @@ function createLotInspection(PDO $db, string $actor, string $request, array $sel
 function inspectionReportDetail(PDO $db, int $id): ?array
 {
     $stmt = $db->prepare("
-        SELECT b.*, u.ten_nhan_vien AS inspector FROM inspection_reports b
-        LEFT JOIN users u ON u.ma_tai_khoan = b.ma_nguoi_lap WHERE b.ma_bien_ban = ?
+        SELECT b.*, u.ten_nhan_vien AS inspector FROM bien_ban_kiem_dinh b
+        LEFT JOIN tai_khoan u ON u.ma_tai_khoan = b.ma_nguoi_lap WHERE b.ma_bien_ban = ?
     ");
     $stmt->execute([$id]);
     $report = $stmt->fetch();
@@ -145,8 +145,8 @@ function inspectionReportDetail(PDO $db, int $id): ?array
     }
     $stmt = $db->prepare("
         SELECT k.*, c.ma_hang_hoa, c.ten_hang_hoa, c.don_vi_tinh, c.so_luong_thuc_nhan
-        FROM chi_tiet_kiem_dinh_lo k
-        JOIN stock_receipt_lines c ON c.ma_phieu_nhap = k.ma_phieu_nhap AND c.so_thu_tu = k.so_thu_tu
+        FROM chi_tiet_bien_ban_kiem_dinh k
+        JOIN chi_tiet_phieu_nhap_kho c ON c.ma_phieu_nhap = k.ma_phieu_nhap AND c.so_thu_tu = k.so_thu_tu
         WHERE k.ma_bien_ban = ? ORDER BY k.ma_phieu_nhap, k.so_thu_tu
     ");
     $stmt->execute([$id]);
@@ -158,7 +158,7 @@ function inspectionReportDetail(PDO $db, int $id): ?array
 function saveInspectionResults(PDO $db, int $id, array $results, bool $finish) {
     $db->beginTransaction();
     try {
-        $stmt = $db->prepare('SELECT * FROM inspection_reports WHERE ma_bien_ban = ? FOR UPDATE');
+        $stmt = $db->prepare('SELECT * FROM bien_ban_kiem_dinh WHERE ma_bien_ban = ? FOR UPDATE');
         $stmt->execute([$id]);
         $report = $stmt->fetch();
         if (!$report || $report['ma_phieu_yeu_cau'] || $report['ngay_hoan_tat']) throw new DomainException('Biên bản không còn mở để chỉnh sửa.');
@@ -173,7 +173,7 @@ function saveInspectionResults(PDO $db, int $id, array $results, bool $finish) {
             unset($line);
         }
         unset($group);
-        $stmt = $db->prepare('UPDATE inspection_reports SET nhom_don_hang = ?, ngay_hoan_tat = ? WHERE ma_bien_ban = ?');
+        $stmt = $db->prepare('UPDATE bien_ban_kiem_dinh SET nhom_don_hang = ?, ngay_hoan_tat = ? WHERE ma_bien_ban = ?');
         $stmt->execute([json_encode($groups, JSON_THROW_ON_ERROR), $finish ? date('Y-m-d H:i:s') : null, $id]);
         $db->commit();
     } catch (Throwable $e) {

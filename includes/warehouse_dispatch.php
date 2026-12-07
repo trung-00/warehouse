@@ -14,14 +14,14 @@ function dispatchWarehouses(PDO $db, array $request): array
     $warehouses = $db->query("
         SELECT w.ma_kho AS id, w.ten_kho AS name, w.loai_kho AS kind, k.LoaiKho AS type, k.KhuVuc AS area, k.SucChua AS capacity,
                k.TrangThaiKho AS status, k.TrangThai AS enabled, u.ten_nhan_vien AS employee,
-               EXISTS (SELECT 1 FROM users u WHERE u.ma_kho = w.ma_kho AND u.vai_tro = 'staff' AND u.dang_hoat_dong = 1) AS staffed
-        FROM warehouses w JOIN KHO k ON k.MaKho = w.ma_kho
-        LEFT JOIN users u ON u.ma_tai_khoan = k.NhanVienPhuTrach AND u.dang_hoat_dong = 1
+               EXISTS (SELECT 1 FROM tai_khoan u WHERE u.ma_kho = w.ma_kho AND u.vai_tro = 'staff' AND u.dang_hoat_dong = 1) AS staffed
+        FROM danh_muc_kho w JOIN kho k ON k.MaKho = w.ma_kho
+        LEFT JOIN tai_khoan u ON u.ma_tai_khoan = k.NhanVienPhuTrach AND u.dang_hoat_dong = 1
         WHERE w.loai_kho IN ('thanh_pham', 'nguyen_lieu') ORDER BY w.loai_kho, w.ma_kho
     ")->fetchAll();
     $warehouses = array_column($warehouses, null, 'id');
     $stocks = $totals = $limits = $reserved = $lotStocks = $required = [];
-    foreach ($db->query('SELECT MaKho, MaHangHoa, SoLuongTon, TonToiDa FROM TONKHO') as $row) {
+    foreach ($db->query('SELECT MaKho, MaHangHoa, SoLuongTon, TonToiDa FROM ton_kho') as $row) {
         $stocks[$row['MaKho']][$row['MaHangHoa']] = (int)$row['SoLuongTon'];
         $limits[$row['MaKho']][$row['MaHangHoa']] = $row['TonToiDa'];
         $totals[$row['MaKho']] = ($totals[$row['MaKho']] ?? 0) + (int)$row['SoLuongTon'];
@@ -31,17 +31,17 @@ function dispatchWarehouses(PDO $db, array $request): array
     }
     $today = date('Y-m-d');
     $expiredLot = array_filter($request['items'], static fn ($item) => isset($item['expiry_on']) && $item['expiry_on'] < $today);
-    $catalogLimits = $db->query('SELECT MaHangHoa, TonToiDa FROM HANGHOA')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $catalogLimits = $db->query('SELECT MaHangHoa, TonToiDa FROM hang_hoa')->fetchAll(PDO::FETCH_KEY_PAIR);
     if ($outbound) {
-        foreach ($db->query('SELECT MaKho, MaHangHoa, SUM(SoLuongTon) AS qty FROM LOHANG
+        foreach ($db->query('SELECT MaKho, MaHangHoa, SUM(SoLuongTon) AS qty FROM lo_hang
                              WHERE HanSuDung >= CURDATE() AND SoLuongTon > 0 GROUP BY MaKho, MaHangHoa') as $row) {
             $lotStocks[$row['MaKho']][$row['MaHangHoa']] = (int)$row['qty'];
         }
         $outstanding = $db->query("
             SELECT p.MaKho, ct.MaHangHoa, SUM(ct.SoLuongYeuCau) AS qty
-            FROM PHIEUYEUCAUKHO p JOIN CHITIETPHIEUYEUCAUKHO ct ON ct.MaPhieuYeuCau = p.MaPhieuYeuCau
+            FROM yeu_cau_xuat_kho p JOIN chi_tiet_yeu_cau_xuat_kho ct ON ct.MaPhieuYeuCau = p.MaPhieuYeuCau
             WHERE p.TrangThaiYeuCau = 'Đã duyệt' AND p.LoaiYeuCau = 'Xuất kho'
-              AND NOT EXISTS (SELECT 1 FROM PHIEUXUATKHO x WHERE x.MaPhieuYeuCau = p.MaPhieuYeuCau)
+              AND NOT EXISTS (SELECT 1 FROM phieu_xuat_kho x WHERE x.MaPhieuYeuCau = p.MaPhieuYeuCau)
             GROUP BY p.MaKho, ct.MaHangHoa
         ");
     } else {
@@ -51,19 +51,19 @@ function dispatchWarehouses(PDO $db, array $request): array
             SELECT MaKho, MaHangHoa, SUM(qty) AS qty FROM (
                 SELECT p.ma_kho AS MaKho, l.ma_hang_hoa AS MaHangHoa,
                        GREATEST(0, ct.so_luong - COALESCE((
-                           SELECT SUM(d.so_luong_thuc_nhan) FROM stock_receipts r
-                           JOIN stock_receipt_lines d ON d.ma_phieu_nhap = r.ma_phieu_nhap
+                           SELECT SUM(d.so_luong_thuc_nhan) FROM phieu_nhap_kho r
+                           JOIN chi_tiet_phieu_nhap_kho d ON d.ma_phieu_nhap = r.ma_phieu_nhap
                            WHERE r.ma_phieu_yeu_cau = $finishedCode AND d.so_thu_tu = ct.thu_tu
                        ), 0)) AS qty
                 FROM yeu_cau_nhap_thanh_pham p JOIN chi_tiet_yeu_cau_nhap_thanh_pham ct ON ct.ma_yeu_cau = p.ma_yeu_cau
                 JOIN lo_thanh_pham_xuong l ON l.ma_lo = ct.ma_lo WHERE p.trang_thai = 'da_dieu_phoi'
                 UNION ALL
                 SELECT p.ma_kho, p.ma_nguyen_lieu, GREATEST(0, p.so_luong - COALESCE((
-                    SELECT SUM(d.so_luong_thuc_nhan) FROM stock_receipts r
-                    JOIN stock_receipt_lines d ON d.ma_phieu_nhap = r.ma_phieu_nhap
+                    SELECT SUM(d.so_luong_thuc_nhan) FROM phieu_nhap_kho r
+                    JOIN chi_tiet_phieu_nhap_kho d ON d.ma_phieu_nhap = r.ma_phieu_nhap
                     WHERE r.ma_phieu_yeu_cau = $rawCode AND d.so_thu_tu = 1
                 ), 0))
-                FROM production_stock_requests p WHERE p.trang_thai = 'da_dieu_phoi'
+                FROM yeu_cau_nhap_nguyen_lieu p WHERE p.trang_thai = 'da_dieu_phoi'
             ) AS r GROUP BY MaKho, MaHangHoa
         ");
     }
@@ -120,9 +120,9 @@ function decideWarehouseRequest(PDO $db, array $request, string $manager, string
 {
     $outbound = $request['type'] === 'xuat';
     [$table, $idColumn, $statusColumn, $pending, $approved, $rejected, $warehouseColumn, $reviewer, $reviewedAt, $rejection] = $outbound
-        ? ['PHIEUYEUCAUKHO', 'MaPhieuYeuCau', 'TrangThaiYeuCau', 'Chờ duyệt', 'Đã duyệt', 'Từ chối',
+        ? ['yeu_cau_xuat_kho', 'MaPhieuYeuCau', 'TrangThaiYeuCau', 'Chờ duyệt', 'Đã duyệt', 'Từ chối',
            'MaKho', 'MaNguoiDuyet', 'ThoiGianDuyet', 'LyDoTuChoi']
-        : [$request['type'] === 'nhap' ? 'yeu_cau_nhap_thanh_pham' : 'production_stock_requests',
+        : [$request['type'] === 'nhap' ? 'yeu_cau_nhap_thanh_pham' : 'yeu_cau_nhap_nguyen_lieu',
            'ma_yeu_cau', 'trang_thai', 'cho_duyet', 'da_dieu_phoi', 'tu_choi',
            'ma_kho', 'ma_nguoi_duyet', 'thoi_gian_duyet', 'ly_do_tu_choi'];
     $id = $outbound ? $request['code'] : $request['request_id'];
@@ -147,7 +147,7 @@ function decideWarehouseRequest(PDO $db, array $request, string $manager, string
         }
         if ($approve) {
             // Giữ khóa kho để các lượt điều phối cùng kho kiểm tra phần tồn và phần đã giữ theo thứ tự.
-            $lock = $db->prepare('SELECT MaKho FROM KHO WHERE MaKho = ? FOR UPDATE');
+            $lock = $db->prepare('SELECT MaKho FROM kho WHERE MaKho = ? FOR UPDATE');
             $lock->execute([$warehouse]);
             $warehouse = $lock->fetchColumn();
             $latest = readWarehouseRequest($db, null, $request['type'], $request['code']);
@@ -158,10 +158,12 @@ function decideWarehouseRequest(PDO $db, array $request, string $manager, string
             $stmt = $db->prepare("UPDATE $table SET $statusColumn = ?, $warehouseColumn = ?, $reviewer = ?, $reviewedAt = NOW(), $rejection = NULL WHERE $idColumn = ?");
             $stmt->execute([$approved, $warehouse, $manager, $id]);
             if ($rawInbound) {
-                $db->prepare('UPDATE production_stock_requests SET nha_cung_cap = ?, han_su_dung_nhap = ? WHERE ma_yeu_cau = ?')
+                $db->prepare('INSERT INTO nha_cung_cap (ten_nha_cung_cap) VALUES (?)
+                    ON DUPLICATE KEY UPDATE ma_nha_cung_cap = ma_nha_cung_cap')->execute([$supplier]);
+                $db->prepare('UPDATE yeu_cau_nhap_nguyen_lieu SET nha_cung_cap = ?, han_su_dung_nhap = ? WHERE ma_yeu_cau = ?')
                     ->execute([$supplier, $expiry, $id]);
             }
-            $staff = $db->prepare("SELECT ma_tai_khoan FROM users WHERE ma_kho = ? AND vai_tro = 'staff' AND dang_hoat_dong = 1");
+            $staff = $db->prepare("SELECT ma_tai_khoan FROM tai_khoan WHERE ma_kho = ? AND vai_tro = 'staff' AND dang_hoat_dong = 1");
             $staff->execute([$warehouse]);
             foreach ($staff->fetchAll(PDO::FETCH_COLUMN) as $recipient) {
                 if (!addNotification('staff', $recipient, null, 'Yêu cầu kho ' . $request['code'],

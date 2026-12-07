@@ -31,10 +31,10 @@ try {
             p.MaKho,
             k.TenKho,
             px.MaPhieu AS DaCoPhieuXuat,
-            (SELECT COUNT(*) FROM CHITIETPHIEUYEUCAUKHO ct WHERE ct.MaPhieuYeuCau = p.MaPhieuYeuCau) AS SoMatHang
-        FROM PHIEUYEUCAUKHO p
-        JOIN KHO k ON p.MaKho = k.MaKho
-        LEFT JOIN PHIEUXUATKHO px ON p.MaPhieuYeuCau = px.MaPhieuYeuCau
+            (SELECT COUNT(*) FROM chi_tiet_yeu_cau_xuat_kho ct WHERE ct.MaPhieuYeuCau = p.MaPhieuYeuCau) AS SoMatHang
+        FROM yeu_cau_xuat_kho p
+        JOIN kho k ON p.MaKho = k.MaKho
+        LEFT JOIN phieu_xuat_kho px ON p.MaPhieuYeuCau = px.MaPhieuYeuCau
         WHERE p.MaKho = ?
         ORDER BY p.NgayYeuCau DESC
     ");

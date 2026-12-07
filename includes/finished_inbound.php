@@ -30,7 +30,7 @@ function finishedInboundWarehouses(PDO $db): array
     return $db->query("
         SELECT w.ma_kho AS id, w.ten_kho AS name,
                k.TrangThaiKho = 'Hoạt động' AND k.TrangThai = 'Hoạt động' AS active
-        FROM warehouses w JOIN KHO k ON k.MaKho = w.ma_kho
+        FROM danh_muc_kho w JOIN kho k ON k.MaKho = w.ma_kho
         WHERE w.loai_kho = 'thanh_pham' ORDER BY w.ten_kho, w.ma_kho
     ")->fetchAll();
 }
@@ -39,7 +39,7 @@ function finishedInboundProducts(PDO $db): array
 {
     return $db->query("
         SELECT MaHangHoa AS id, TenHangHoa AS name, DonViTinh AS unit
-        FROM HANGHOA WHERE LoaiHang = 'Thành phẩm' AND DangKinhDoanh = 1
+        FROM hang_hoa WHERE LoaiHang = 'Thành phẩm' AND DangKinhDoanh = 1
         ORDER BY MaHangHoa
     ")->fetchAll();
 }
@@ -50,7 +50,7 @@ function finishedInboundLots(PDO $db, string $today): array
         SELECT l.ma_lo AS id, l.ma_hang_hoa AS product, l.ngay_san_xuat AS manufactured, l.han_su_dung AS expiry,
                l.san_luong - COALESCE(SUM(CASE WHEN y.trang_thai <> 'tu_choi' THEN ct.so_luong ELSE 0 END), 0) AS available
         FROM lo_thanh_pham_xuong l
-        JOIN HANGHOA h ON h.MaHangHoa = l.ma_hang_hoa AND h.LoaiHang = 'Thành phẩm' AND h.DangKinhDoanh = 1
+        JOIN hang_hoa h ON h.MaHangHoa = l.ma_hang_hoa AND h.LoaiHang = 'Thành phẩm' AND h.DangKinhDoanh = 1
         LEFT JOIN chi_tiet_yeu_cau_nhap_thanh_pham ct ON ct.ma_lo = l.ma_lo
         LEFT JOIN yeu_cau_nhap_thanh_pham y ON y.ma_yeu_cau = ct.ma_yeu_cau
         WHERE l.ngay_san_xuat <= ? AND l.han_su_dung >= ?
@@ -84,7 +84,7 @@ function finishedInboundList(PDO $db, array $filters): array
     $stmt = $db->prepare("
         SELECT y.ma_yeu_cau AS id, y.ngay_yeu_cau AS date, y.trang_thai AS status, w.ten_kho AS warehouse,
                (SELECT COUNT(*) FROM chi_tiet_yeu_cau_nhap_thanh_pham ct WHERE ct.ma_yeu_cau = y.ma_yeu_cau) AS line_count
-        FROM yeu_cau_nhap_thanh_pham y JOIN warehouses w ON w.ma_kho = y.ma_kho
+        FROM yeu_cau_nhap_thanh_pham y JOIN danh_muc_kho w ON w.ma_kho = y.ma_kho
         $where ORDER BY y.ngay_yeu_cau DESC, y.ma_yeu_cau DESC
     ");
     $stmt->execute($params);
@@ -95,7 +95,7 @@ function finishedInboundDetail(PDO $db, int $id): ?array
 {
     $header = $db->prepare('
         SELECT y.ma_yeu_cau AS id, y.ngay_yeu_cau AS date, y.trang_thai AS status, w.ten_kho AS warehouse
-        FROM yeu_cau_nhap_thanh_pham y JOIN warehouses w ON w.ma_kho = y.ma_kho WHERE y.ma_yeu_cau = ?
+        FROM yeu_cau_nhap_thanh_pham y JOIN danh_muc_kho w ON w.ma_kho = y.ma_kho WHERE y.ma_yeu_cau = ?
     ');
     $header->execute([$id]);
     $receipt = $header->fetch();
@@ -107,7 +107,7 @@ function finishedInboundDetail(PDO $db, int $id): ?array
                l.ngay_san_xuat AS manufactured, l.han_su_dung AS expiry, ct.so_luong AS quantity
         FROM chi_tiet_yeu_cau_nhap_thanh_pham ct
         JOIN lo_thanh_pham_xuong l ON l.ma_lo = ct.ma_lo
-        JOIN HANGHOA h ON h.MaHangHoa = l.ma_hang_hoa
+        JOIN hang_hoa h ON h.MaHangHoa = l.ma_hang_hoa
         WHERE ct.ma_yeu_cau = ? ORDER BY ct.thu_tu
     ');
     $lines->execute([$id]);
@@ -147,7 +147,7 @@ function saveFinishedInbound(PDO $db, string $actor, string $warehouse, string $
     $db->beginTransaction();
     try {
         $target = $db->prepare("
-            SELECT w.ma_kho FROM warehouses w JOIN KHO k ON k.MaKho = w.ma_kho
+            SELECT w.ma_kho FROM danh_muc_kho w JOIN kho k ON k.MaKho = w.ma_kho
             WHERE w.ma_kho = ? AND w.loai_kho = 'thanh_pham' AND k.TrangThaiKho = 'Hoạt động' AND k.TrangThai = 'Hoạt động'
             FOR UPDATE
         ");
@@ -169,7 +169,7 @@ function saveFinishedInbound(PDO $db, string $actor, string $warehouse, string $
         }
 
         $slots = implode(', ', array_fill(0, count($products), '?'));
-        $catalog = $db->prepare("SELECT MaHangHoa FROM HANGHOA WHERE MaHangHoa IN ($slots)
+        $catalog = $db->prepare("SELECT MaHangHoa FROM hang_hoa WHERE MaHangHoa IN ($slots)
             AND LoaiHang = 'Thành phẩm' AND DangKinhDoanh = 1 ORDER BY MaHangHoa FOR UPDATE");
         $catalog->execute(array_values($products));
         if (array_diff($products, $catalog->fetchAll(PDO::FETCH_COLUMN))) {

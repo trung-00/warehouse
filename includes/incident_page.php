@@ -100,6 +100,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $lots = $rows = $incidentWarehouses = [];
 $openCount = null;
 $incident = null;
+$solutionOptions = [];
 try {
     if ($mode === 'create') {
         $lots = incidentLots($db, $user['warehouse_id'] ?? null);
@@ -116,6 +117,8 @@ try {
             if ($incident === null) {
                 http_response_code(404);
                 $error = 'Không tìm thấy sự cố trong phạm vi được phép xem.';
+            } elseif (!$isReporter && $incident['status'] === 'Chờ duyệt') {
+                $solutionOptions = incidentSolutionOptions($db, $incident);
             }
         }
     }

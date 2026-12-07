@@ -1,0 +1,370 @@
+GIẢI THÍCH TỪNG ĐOẠN CODE — THIẾT LẬP ĐỊNH MỨC TỒN KHO
+Luồng: chọn kho → chọn mặt hàng → nhập hai mức → xác nhận → lưu vào TONKHO.
+
+1. Kiểm tra đăng nhập và quyền mở trang
+
+pages/stock_limits/set_stock_limits.php — dòng 2-10
+     2 | require_once __DIR__ . '/../../includes/auth.php';
+     3 | requireLogin();
+     4 | 
+     5 | $user = getCurrentUser();
+     6 | // Chỉ quản lý kho được mở trang định mức tồn kho.
+     7 | if (($user['role'] ?? '') !== 'manager') {
+     8 |     header('Location: ' . appUrl('/pages/dashboard.php'));
+     9 |     exit;
+    10 | }
+
+requireLogin() yêu cầu người dùng đăng nhập. getCurrentUser() lấy thông tin
+từ phiên hiện tại. Nếu vai trò khác manager, header() đưa người dùng về
+trang chủ và exit dừng chạy trang. Tài khoản quanly có vai trò manager.
+
+2. Lấy kho và dữ liệu hàng hóa, đưa sang JavaScript
+
+pages/stock_limits/set_stock_limits.php — dòng 31-55
+    31 |     $whRows = $db->query("
+    32 |         SELECT ma_kho AS id, ten_kho AS name, loai_kho AS type
+    33 |         FROM warehouses
+    34 |         WHERE loai_kho IN ('nguyen_lieu', 'thanh_pham')
+    35 |         ORDER BY loai_kho ASC, ma_kho ASC
+    36 |     ")->fetchAll(PDO::FETCH_ASSOC);
+    37 | 
+    38 |     $itemStmt = $db->prepare("
+    39 |         SELECT
+    40 |             t.MaHangHoa AS ma,
+    41 |             h.TenHangHoa AS ten,
+    42 |             h.DonViTinh AS dvt,
+    43 |             t.SoLuongTon AS ton,
+    44 |             t.TonToiThieu AS min,
+    45 |             t.TonToiDa AS max,
+    46 |             DATE_FORMAT(MIN(l.NgaySanXuat), '%d/%m/%Y') AS nsx,
+    47 |             DATE_FORMAT(MIN(l.HanSuDung), '%d/%m/%Y') AS hsd,
+    48 |             DATEDIFF(MIN(l.HanSuDung), CURDATE()) AS days_left
+    49 |         FROM TONKHO t
+    50 |         INNER JOIN HANGHOA h ON t.MaHangHoa = h.MaHangHoa
+    51 |         LEFT JOIN LOHANG l ON l.MaKho = t.MaKho AND l.MaHangHoa = t.MaHangHoa AND l.SoLuongTon > 0
+    52 |         WHERE t.MaKho = ?
+    53 |         GROUP BY t.MaHangHoa, h.TenHangHoa, h.DonViTinh, t.SoLuongTon, t.TonToiThieu, t.TonToiDa
+    54 |         ORDER BY t.MaHangHoa ASC
+    55 |     ");
+
+pages/stock_limits/set_stock_limits.php — dòng 58-64
+    58 |     foreach ($whRows as $wh) {
+    59 |         $itemStmt->execute([$wh['id']]);
+    60 |         $items = $itemStmt->fetchAll(PDO::FETCH_ASSOC);
+    61 |         foreach ($items as &$it) {
+    62 |             $it['ton'] = (int)$it['ton'];
+    63 |             $it['min'] = $it['min'] !== null ? (int)$it['min'] : null;
+    64 |             $it['max'] = $it['max'] !== null ? (int)$it['max'] : null;
+
+pages/stock_limits/set_stock_limits.php — dòng 76-82
+    76 | 
+    77 |         $warehousesData[] = [
+    78 |             'ma'    => $wh['id'],
+    79 |             'ten'   => $wh['name'],
+    80 |             'loai'  => $wh['type'] === 'nguyen_lieu' ? 'NL' : 'TP',
+    81 |             'items' => $items,
+    82 |         ];
+
+pages/stock_limits/set_stock_limits.php — dòng 251
+   251 |   const KHO = <?= json_encode($warehousesData, JSON_UNESCAPED_UNICODE) ?>;
+
+Câu SELECT đầu lấy kho nguyên liệu và kho thành phẩm. Trong vòng lặp,
+execute([$wh['id']]) truyền mã kho vào dấu ? trong WHERE t.MaKho = ?.
+TONKHO cho biết số lượng tồn và hai mức. HANGHOA cung cấp tên và đơn vị
+tính. LEFT JOIN LOHANG cho phép vẫn hiển thị hàng chưa có lô còn tồn.
+MIN() lấy ngày sản xuất sớm nhất và hạn dùng gần nhất từ các lô còn tồn,
+mỗi cột được tính độc lập. PHP đưa dữ liệu mỗi kho vào $warehousesData.
+json_encode() chuyển mảng này thành biến KHO mà JavaScript đọc được.
+
+3. Lọc kho, chọn kho và mở danh sách hàng
+
+pages/stock_limits/set_stock_limits.php — dòng 265-271
+   265 |   function viewKho() {
+   266 |     khoSel = null;
+   267 |     itemSel = null;
+   268 |     const rows = KHO.filter((k) =>
+   269 |       (loaiF === 'all' || k.loai === loaiF) &&
+   270 |       (k.ma + ' ' + k.ten).toLowerCase().includes(q.toLowerCase())
+   271 |     );
+
+pages/stock_limits/set_stock_limits.php — dòng 320-330
+   320 |     document.getElementById('slLf').onchange = (e) => {
+   321 |       loaiF = e.target.value;
+   322 |       viewKho();
+   323 |       document.getElementById('slLf').focus();
+   324 |     };
+   325 |     app.querySelectorAll('tr[data-k]').forEach((r) => {
+   326 |       r.onclick = () => {
+   327 |         khoSel = KHO.find((k) => k.ma === r.dataset.k);
+   328 |         viewItems();
+   329 |       };
+   330 |     });
+
+pages/stock_limits/set_stock_limits.php — dòng 334-338
+   334 |   function viewItems() {
+   335 |     const tp = khoSel.loai === 'TP';
+   336 |     const ten = tp ? 'thành phẩm' : 'nguyên liệu';
+   337 |     const cols = ['Mã ' + ten, 'Tên ' + ten, 'Đơn vị tính', 'Tình trạng', 'Số lượng tồn']
+   338 |       .concat(tp ? ['Ngày sản xuất'] : [], ['Hạn sử dụng', 'Mức tối thiểu', 'Mức tối đa']);
+
+pages/stock_limits/set_stock_limits.php — dòng 366-372
+   366 |     document.getElementById('slBk').onclick = viewKho;
+   367 |     app.querySelectorAll('tr[data-i]').forEach((r) => {
+   368 |       r.onclick = () => {
+   369 |         itemSel = khoSel.items.find((i) => i.ma === r.dataset.i);
+   370 |         viewForm();
+   371 |       };
+   372 |     });
+
+KHO.filter() lọc theo cả loại kho và từ khóa trong mã hoặc tên, bỏ qua
+khác biệt hoa thường. Khi đổi bộ lọc, viewKho() vẽ lại danh sách.
+Bấm một dòng kho sẽ tìm kho theo data-k và lưu vào khoSel. viewItems()
+chọn đúng bộ cột, riêng thành phẩm có thêm Ngày sản xuất. Khi bấm một
+dòng hàng, mã từ data-i xác định itemSel và viewForm() mở biểu mẫu.
+
+4. Điền định mức cũ vào hai ô input
+
+pages/stock_limits/set_stock_limits.php — dòng 376-378
+   376 |   function viewForm() {
+   377 |     const tp = khoSel.loai === 'TP';
+   378 |     const it = itemSel;
+
+pages/stock_limits/set_stock_limits.php — dòng 396-403
+   396 |         <div class="sl-fld">
+   397 |           <label for="slMn">Mức tồn kho tối thiểu</label>
+   398 |           <input id="slMn" class="form-control" inputmode="decimal" value="${it.min ?? ''}">
+   399 |         </div>
+   400 |         <div class="sl-fld">
+   401 |           <label for="slMx">Mức tồn kho tối đa</label>
+   402 |           <input id="slMx" class="form-control" inputmode="decimal" value="${it.max ?? ''}">
+   403 |         </div>
+
+it là mặt hàng đang chọn. slMn nhận it.min, slMx nhận it.max. Toán tử ??
+dùng chuỗi rỗng khi mức chưa được thiết lập (NULL từ PHP). Giá trị 0
+vẫn giữ nguyên trong ô. inputmode="decimal" chỉ gợi ý bàn phím phù hợp
+trên thiết bị di động. Việc kiểm tra do JavaScript và API thực hiện.
+
+5. Kiểm tra hai mức khi bấm Lưu
+
+pages/stock_limits/set_stock_limits.php — dòng 415-441
+   415 |     document.getElementById('slSave').onclick = () => {
+   416 |       const mnEl = document.getElementById('slMn');
+   417 |       const mxEl = document.getElementById('slMx');
+   418 |       const msgEl = document.getElementById('slMsg');
+   419 |       const a = mnEl.value.trim().replace(',', '.');
+   420 |       const b = mxEl.value.trim().replace(',', '.');
+   421 | 
+   422 |       const fail = (t, focusField) => {
+   423 |         msgEl.textContent = t;
+   424 |         mnEl.classList.toggle('err', focusField !== 'mx');
+   425 |         mxEl.classList.toggle('err', focusField !== 'mn');
+   426 |         (focusField === 'mx' ? mxEl : mnEl).focus();
+   427 |       };
+   428 | 
+   429 |       mnEl.classList.remove('err');
+   430 |       mxEl.classList.remove('err');
+   431 |       const num = /^-?\d+(\.\d+)?$/;
+   432 |       if (!num.test(a) || !num.test(b)) {
+   433 |         return fail('Dữ liệu không hợp lệ: mức tồn kho phải là số. Vui lòng nhập lại.');
+   434 |       }
+   435 |       if (+a < 0 || +b < 0) {
+   436 |         return fail('Dữ liệu không hợp lệ: mức tồn kho không được là số âm. Vui lòng nhập lại.');
+   437 |       }
+   438 |       if (+a > +b) {
+   439 |         return fail('Mức tồn kho tối thiểu không được lớn hơn mức tồn kho tối đa.');
+   440 |       }
+   441 |       msgEl.textContent = '';
+
+trim() bỏ khoảng trắng đầu cuối và replace(',', '.') đổi dấu phẩy thành
+dấu chấm. num.test() kiểm tra chuỗi có dạng số, nên ô trống hoặc chữ đều
+bị báo lỗi. +a và +b chuyển chuỗi thành số để kiểm tra số âm và thứ tự
+giữa hai mức. return fail(...) dừng xử lý, hiện lỗi và đưa con trỏ về ô
+nhập. Hai mức bằng nhau và giá trị 0 đều được chấp nhận.
+
+6. Xác nhận và gửi dữ liệu sang API
+
+pages/stock_limits/set_stock_limits.php — dòng 443-469
+   443 |       confirmBox(
+   444 |         'Xác nhận lưu định mức',
+   445 |         `Lưu mức tối thiểu ${fmt(+a)} và mức tối đa ${fmt(+b)} (${it.dvt}) cho "${it.ten}" tại ${khoSel.ten}?`,
+   446 |         'Xác nhận lưu',
+   447 |         async () => {
+   448 |           const res = await fetch(<?= json_encode(appUrl('/api/stock_limits.php')) ?>, {
+   449 |             method: 'POST',
+   450 |             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+   451 |             body: JSON.stringify({
+   452 |               ma_kho: khoSel.ma,
+   453 |               ma_hang_hoa: it.ma,
+   454 |               ton_toi_thieu: +a,
+   455 |               ton_toi_da: +b
+   456 |             })
+   457 |           });
+   458 |           const data = await res.json();
+   459 |           if (!res.ok || !data.success) {
+   460 |             msgEl.textContent = data.message || 'Không thể lưu định mức tồn kho.';
+   461 |             return;
+   462 |           }
+   463 |           it.min = data.ton_toi_thieu;
+   464 |           it.max = data.ton_toi_da;
+   465 |           toast(data.message || 'Thiết lập định mức thành công');
+   466 |           viewItems();
+   467 |         }
+   468 |       );
+   469 |     };
+
+confirmBox() hiển thị tên hàng, kho, đơn vị tính và hai mức sẽ lưu.
+Hàm async được truyền vào chỉ chạy khi bấm “Xác nhận lưu”. fetch() gửi
+POST. JSON.stringify() đóng gói mã kho, mã hàng và hai số thành JSON.
+Nếu API báo lỗi, trang hiện thông báo trong biểu mẫu. Khi lưu thành công,
+trang gán lại it.min và it.max từ kết quả API, hiện thông báo rồi gọi
+viewItems() để mở lại danh sách của kho đang chọn.
+
+7. Máy chủ kiểm tra lại dữ liệu
+
+api/stock_limits.php — dòng 7-57
+     7 | if (!isLoggedIn()) {
+     8 |     http_response_code(401);
+     9 |     echo json_encode(['success' => false, 'message' => 'Chưa đăng nhập'], JSON_UNESCAPED_UNICODE);
+    10 |     exit;
+    11 | }
+    12 | 
+    13 | $user = getCurrentUser();
+    14 | if (($user['role'] ?? '') !== 'manager') {
+    15 |     http_response_code(403);
+    16 |     echo json_encode(['success' => false, 'message' => 'Chỉ Bộ phận quản lý kho được phép thiết lập định mức'], JSON_UNESCAPED_UNICODE);
+    17 |     exit;
+    18 | }
+    19 | 
+    20 | // Chỉ xử lý POST vì chức năng này dùng để lưu định mức tồn kho.
+    21 | if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    22 |     http_response_code(405);
+    23 |     echo json_encode(['success' => false, 'message' => 'Phương thức không hỗ trợ'], JSON_UNESCAPED_UNICODE);
+    24 |     exit;
+    25 | }
+    26 | 
+    27 | $input = json_decode(file_get_contents('php://input'), true);
+    28 | if (!is_array($input)) {
+    29 |     $input = $_POST;
+    30 | }
+    31 | 
+    32 | $maKho = trim((string)($input['ma_kho'] ?? ''));
+    33 | $maHangHoa = trim((string)($input['ma_hang_hoa'] ?? ''));
+    34 | $minRaw = $input['ton_toi_thieu'] ?? null;
+    35 | $maxRaw = $input['ton_toi_da'] ?? null;
+    36 | 
+    37 | // Kiểm tra mã kho, mã hàng và số lượng trước khi ghi vào MySQL.
+    38 | if ($maKho === '' || $maHangHoa === '' || !is_numeric($minRaw) || !is_numeric($maxRaw)) {
+    39 |     http_response_code(400);
+    40 |     echo json_encode(['success' => false, 'message' => 'Dữ liệu không hợp lệ: mức tồn kho phải là số.'], JSON_UNESCAPED_UNICODE);
+    41 |     exit;
+    42 | }
+    43 | 
+    44 | $min = (int)round((float)$minRaw);
+    45 | $max = (int)round((float)$maxRaw);
+    46 | 
+    47 | if ($min < 0 || $max < 0) {
+    48 |     http_response_code(400);
+    49 |     echo json_encode(['success' => false, 'message' => 'Dữ liệu không hợp lệ: mức tồn kho không được là số âm.'], JSON_UNESCAPED_UNICODE);
+    50 |     exit;
+    51 | }
+    52 | 
+    53 | // Mức tồn tối thiểu phải nhỏ hơn hoặc bằng mức tồn tối đa.
+    54 | if ($min > $max) {
+    55 |     http_response_code(400);
+    56 |     echo json_encode(['success' => false, 'message' => 'Mức tồn kho tối thiểu không được lớn hơn mức tồn kho tối đa.'], JSON_UNESCAPED_UNICODE);
+    57 |     exit;
+
+API chỉ cho người đã đăng nhập với vai trò manager gửi POST. JSON được
+đọc từ php://input. Sau khi kiểm tra mã kho, mã hàng và kiểu số, round()
+làm tròn hai mức về số nguyên rồi API kiểm tra số âm và thứ tự min/max.
+Lỗi dữ liệu trả HTTP 400 cùng thông báo JSON để giao diện hiển thị.
+
+8. Lưu đúng mặt hàng tại đúng kho
+
+api/stock_limits.php — dòng 60-85
+    60 | try {
+    61 |     $db = getDB();
+    62 |     $stmt = $db->prepare("
+    63 |         UPDATE TONKHO
+    64 |         SET TonToiThieu = ?, TonToiDa = ?
+    65 |         WHERE MaKho = ? AND MaHangHoa = ?
+    66 |     ");
+    67 |     $stmt->execute([$min, $max, $maKho, $maHangHoa]);
+    68 | 
+    69 |     if ($stmt->rowCount() === 0) {
+    70 |         $chk = $db->prepare("SELECT COUNT(*) FROM TONKHO WHERE MaKho = ? AND MaHangHoa = ?");
+    71 |         $chk->execute([$maKho, $maHangHoa]);
+    72 |         if ((int)$chk->fetchColumn() === 0) {
+    73 |             http_response_code(404);
+    74 |             echo json_encode(['success' => false, 'message' => 'Không tìm thấy mặt hàng trong kho này.'], JSON_UNESCAPED_UNICODE);
+    75 |             exit;
+    76 |         }
+    77 |     }
+    78 | 
+    79 |     echo json_encode([
+    80 |         'success'       => true,
+    81 |         'message'       => 'Thiết lập định mức thành công',
+    82 |         'ma_kho'        => $maKho,
+    83 |         'ma_hang_hoa'   => $maHangHoa,
+    84 |         'ton_toi_thieu' => $min,
+    85 |         'ton_toi_da'    => $max,
+
+execute() đưa bốn giá trị vào các dấu ? theo thứ tự: mức tối thiểu, mức
+tối đa, mã kho, mã hàng. WHERE dùng cả hai mã nên nếu cùng một mặt hàng
+nằm ở nhiều kho thì chỉ dòng được chọn thay đổi. SET chỉ ghi hai cột
+định mức, còn số lượng tồn giữ nguyên.
+
+Ví dụ, chọn TP001 tại KTP01 rồi nhập 200 và 600 sẽ ghi hai mức vào dòng
+TP001 của KTP01. Nếu UPDATE không đổi dòng nào, SELECT COUNT(*) phân
+biệt trường hợp nhập lại đúng giá trị cũ với trường hợp thiếu dòng.
+Nếu dòng không tồn tại, API trả 404. Các trường hợp lưu thành công trả
+hai giá trị đã lưu để giao diện đồng bộ.
+
+9. Cấu trúc lưu trữ trong cơ sở dữ liệu
+
+warehouse_db.sql — dòng 776-784
+   776 | CREATE TABLE IF NOT EXISTS TONKHO (
+   777 |     MaKho VARCHAR(20) NOT NULL,
+   778 |     MaHangHoa VARCHAR(20) NOT NULL,
+   779 |     SoLuongTon INT NOT NULL DEFAULT 0,
+   780 |     TonToiThieu INT NULL DEFAULT NULL,
+   781 |     TonToiDa INT NULL DEFAULT NULL,
+   782 |     NgaySanXuatDanhMuc DATE NULL,
+   783 |     HanSuDungDanhMuc DATE NULL,
+   784 |     PRIMARY KEY (MaKho, MaHangHoa),
+
+Khóa chính (MaKho, MaHangHoa) xác định một dòng tồn theo kho và mặt hàng.
+Hai cột định mức kiểu INT cho phép NULL để biểu thị chưa thiết lập.
+SoLuongTon là cột riêng ghi số lượng tồn thực tế.
+
+10. Hủy thao tác hoặc quay lại biểu mẫu
+
+pages/stock_limits/set_stock_limits.php — dòng 471-478
+   471 |     document.getElementById('slCancel').onclick = () => {
+   472 |       confirmBox(
+   473 |         'Xác nhận hủy',
+   474 |         'Các thay đổi định mức vừa nhập sẽ bị hủy và định mức hiện tại được giữ nguyên.',
+   475 |         'Xác nhận',
+   476 |         viewKho
+   477 |       );
+   478 |     };
+
+pages/stock_limits/set_stock_limits.php — dòng 481-493
+   481 |   function confirmBox(title, body, yesText, fn) {
+   482 |     const ov = document.getElementById('slOv');
+   483 |     document.getElementById('slDt').textContent = title;
+   484 |     document.getElementById('slDp').textContent = body;
+   485 |     const dy = document.getElementById('slDy');
+   486 |     dy.textContent = yesText;
+   487 |     ov.classList.add('active');
+   488 |     document.getElementById('slDn').onclick = () => ov.classList.remove('active');
+   489 |     dy.onclick = () => {
+   490 |       ov.classList.remove('active');
+   491 |       fn();
+   492 |     };
+   493 |   }
+
+Nút Hủy gọi confirmBox() với viewKho làm thao tác xác nhận. Nếu chọn
+“Quay lại” trong hộp thoại, slDn chỉ đóng hộp, giữ dữ liệu đang nhập.
+Nếu xác nhận hủy, slDy đóng hộp rồi gọi viewKho(). Nhánh này không
+gửi POST đến API.

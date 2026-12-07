@@ -8,10 +8,10 @@ function rawOutboundPlanSource(): string
 {
     // Dự án chỉ có một xưởng. Mỗi kế hoạch có thể có một phiếu đang chờ hoặc đã duyệt.
     return "
-        FROM production_plans p
+        FROM ke_hoach_san_xuat p
         WHERE JSON_LENGTH(p.mat_hang_ke_hoach) > 0
           AND NOT EXISTS (
-            SELECT 1 FROM PHIEUYEUCAUKHO y WHERE y.MaKeHoachSanXuat = p.ma_ke_hoach
+            SELECT 1 FROM yeu_cau_xuat_kho y WHERE y.MaKeHoachSanXuat = p.ma_ke_hoach
               AND y.TrangThaiYeuCau IN ('Chờ duyệt', 'Đã duyệt')
           )
     ";
@@ -60,7 +60,7 @@ function rawOutboundApplyDates(string &$source, array &$args, string $column, st
 function rawOutboundHistory(PDO $db, string $actor, string $search, string $status, string $from, string $to, int $page, int $limit): array
 {
     $source = "
-        FROM PHIEUYEUCAUKHO y WHERE y.MaNguoiLap = ? AND y.LoaiYeuCau = 'Xuất kho'
+        FROM yeu_cau_xuat_kho y WHERE y.MaNguoiLap = ? AND y.LoaiYeuCau = 'Xuất kho'
           AND y.MaKeHoachSanXuat IS NOT NULL
     ";
     $args = [$actor];
@@ -92,7 +92,7 @@ function rawOutboundHistory(PDO $db, string $actor, string $search, string $stat
 
 function rawOutboundRequestDetail(PDO $db, string $actor, string $code): ?array
 {
-    $stmt = $db->prepare("SELECT MaPhieuYeuCau FROM PHIEUYEUCAUKHO
+    $stmt = $db->prepare("SELECT MaPhieuYeuCau FROM yeu_cau_xuat_kho
         WHERE MaPhieuYeuCau = ? AND MaNguoiLap = ? AND LoaiYeuCau = 'Xuất kho' AND MaKeHoachSanXuat IS NOT NULL");
     $stmt->execute([$code, $actor]);
     $matched = $stmt->fetchColumn();
@@ -110,7 +110,7 @@ function rawOutboundPlan(PDO $db, int $planId, bool $lock = false): ?array
     $source = rawOutboundPlanSource();
     $stmt = $db->prepare("
         SELECT p.ma_ke_hoach AS id, p.ngay_tao AS created_at, p.mat_hang_ke_hoach AS plan_items,
-               (SELECT y.LyDoTuChoi FROM PHIEUYEUCAUKHO y WHERE y.MaKeHoachSanXuat = p.ma_ke_hoach
+               (SELECT y.LyDoTuChoi FROM yeu_cau_xuat_kho y WHERE y.MaKeHoachSanXuat = p.ma_ke_hoach
                 AND y.TrangThaiYeuCau = 'Từ chối' ORDER BY y.NgayYeuCau DESC, y.MaPhieuYeuCau DESC LIMIT 1) AS rejection
         {$source} AND p.ma_ke_hoach = ?
     " . ($lock ? ' FOR UPDATE' : ''));
@@ -148,16 +148,16 @@ function saveRawOutbound(PDO $db, string $actor, int $planId): string
 
         $next = $db->query("
             SELECT COALESCE(MAX(CAST(SUBSTRING(MaPhieuYeuCau, 4) AS UNSIGNED)), 0) + 1
-            FROM PHIEUYEUCAUKHO WHERE MaPhieuYeuCau REGEXP '^YCX[0-9]+$'
+            FROM yeu_cau_xuat_kho WHERE MaPhieuYeuCau REGEXP '^YCX[0-9]+$'
         ")->fetchColumn();
         $code = warehouseNumberedCode('YCX', (string)$next);
         $request = $db->prepare("
-            INSERT INTO PHIEUYEUCAUKHO (MaPhieuYeuCau, NgayYeuCau, MaKeHoachSanXuat, MaNguoiLap)
+            INSERT INTO yeu_cau_xuat_kho (MaPhieuYeuCau, NgayYeuCau, MaKeHoachSanXuat, MaNguoiLap)
             VALUES (?, NOW(), ?, ?)
         ");
         $request->execute([$code, $planId, $actor]);
         $detail = $db->prepare("
-            INSERT INTO CHITIETPHIEUYEUCAUKHO (MaPhieuYeuCau, MaHangHoa, SoLuongYeuCau)
+            INSERT INTO chi_tiet_yeu_cau_xuat_kho (MaPhieuYeuCau, MaHangHoa, SoLuongYeuCau)
             VALUES (?, ?, ?)
         ");
         foreach ($lines as $line) {

@@ -82,7 +82,7 @@ try {
     } elseif ($history) {
         $reports = $db->query("
             SELECT ma_bien_ban, ngay_tao, ngay_hoan_tat, ma_phieu_yeu_cau, ket_qua_chung
-            FROM inspection_reports ORDER BY ngay_tao DESC, ma_bien_ban DESC
+            FROM bien_ban_kiem_dinh ORDER BY ngay_tao DESC, ma_bien_ban DESC
         ")->fetchAll();
     } elseif ($code !== '') {
         $request = inspectionInboundRequest($db, $code);

@@ -294,7 +294,7 @@ if ($mode !== 'list') {
             <label class="block text-sm">Hướng xử lý
               <select name="solution" class="<?= $inputClass ?>" required>
                 <option value="">Chọn hướng xử lý</option>
-                <?php foreach (array_keys(incidentSolutionOptions($incident)) as $solution): ?>
+                <?php foreach (array_keys($solutionOptions) as $solution): ?>
                   <option value="<?= $e($solution) ?>" <?= incidentValue($input, 'solution') === $solution ? 'selected' : '' ?>><?= $e($solution) ?></option>
                 <?php endforeach; ?>
               </select>

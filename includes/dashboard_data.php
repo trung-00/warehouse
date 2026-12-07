@@ -33,7 +33,7 @@ function getWarehouseScopeFilter($user, $alias = 'w', $selectedWarehouseId = nul
 function getManagedWarehousesList(PDO $db): array {
     $sql = "
         SELECT ma_kho AS id, ten_kho AS name, loai_kho AS type
-        FROM warehouses
+        FROM danh_muc_kho
         WHERE loai_kho IN ('nguyen_lieu', 'thanh_pham')
         ORDER BY loai_kho ASC, ma_kho ASC
     ";
@@ -55,9 +55,9 @@ function getDashboardCardData(PDO $db, array $user, string $cardKey, ?string $se
                     w.ten_kho AS TenKho,
                     t.SoLuongTon,
                     t.TonToiThieu
-                FROM TONKHO t
-                INNER JOIN HANGHOA h ON t.MaHangHoa = h.MaHangHoa
-                INNER JOIN warehouses w ON t.MaKho = w.ma_kho
+                FROM ton_kho t
+                INNER JOIN hang_hoa h ON t.MaHangHoa = h.MaHangHoa
+                INNER JOIN danh_muc_kho w ON t.MaKho = w.ma_kho
                 WHERE t.TonToiThieu IS NOT NULL
                   AND t.SoLuongTon < t.TonToiThieu
                   AND {$whereScope}
@@ -75,9 +75,9 @@ function getDashboardCardData(PDO $db, array $user, string $cardKey, ?string $se
                     w.ten_kho AS TenKho,
                     t.SoLuongTon,
                     t.TonToiDa
-                FROM TONKHO t
-                INNER JOIN HANGHOA h ON t.MaHangHoa = h.MaHangHoa
-                INNER JOIN warehouses w ON t.MaKho = w.ma_kho
+                FROM ton_kho t
+                INNER JOIN hang_hoa h ON t.MaHangHoa = h.MaHangHoa
+                INNER JOIN danh_muc_kho w ON t.MaKho = w.ma_kho
                 WHERE t.TonToiDa IS NOT NULL
                   AND t.SoLuongTon > t.TonToiDa
                   AND {$whereScope}
@@ -98,9 +98,9 @@ function getDashboardCardData(PDO $db, array $user, string $cardKey, ?string $se
                     l.MaLo,
                     l.SoLuongTon AS SoLuong,
                     h.DonViTinh
-                FROM LOHANG l
-                INNER JOIN HANGHOA h ON l.MaHangHoa = h.MaHangHoa
-                INNER JOIN warehouses w ON l.MaKho = w.ma_kho
+                FROM lo_hang l
+                INNER JOIN hang_hoa h ON l.MaHangHoa = h.MaHangHoa
+                INNER JOIN danh_muc_kho w ON l.MaKho = w.ma_kho
                 WHERE l.SoLuongTon > 0
                   AND l.HanSuDung >= CURDATE()
                   AND l.HanSuDung <= DATE_ADD(CURDATE(), INTERVAL {$warningDays} DAY)
@@ -121,9 +121,9 @@ function getDashboardCardData(PDO $db, array $user, string $cardKey, ?string $se
                     l.MaLo,
                     l.SoLuongTon AS SoLuong,
                     h.DonViTinh
-                FROM LOHANG l
-                INNER JOIN HANGHOA h ON l.MaHangHoa = h.MaHangHoa
-                INNER JOIN warehouses w ON l.MaKho = w.ma_kho
+                FROM lo_hang l
+                INNER JOIN hang_hoa h ON l.MaHangHoa = h.MaHangHoa
+                INNER JOIN danh_muc_kho w ON l.MaKho = w.ma_kho
                 WHERE l.SoLuongTon > 0
                   AND l.HanSuDung < CURDATE()
                   AND {$whereScope}
@@ -143,7 +143,7 @@ function getDashboardCardData(PDO $db, array $user, string $cardKey, ?string $se
                         WHEN w.loai_kho = 'thanh_pham' THEN 'Thành phẩm'
                         ELSE 'Khác'
                     END AS LoaiKho
-                FROM warehouses w
+                FROM danh_muc_kho w
                 WHERE {$whereScope}
                 ORDER BY w.loai_kho ASC, w.ma_kho ASC
             ";

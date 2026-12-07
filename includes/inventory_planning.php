@@ -7,7 +7,7 @@ function inventoryPlanningWarehouses(PDO $db, bool $lock = false): array
 {
     $sql = "
         SELECT w.ma_kho AS code, w.ten_kho AS name, w.loai_kho AS kind
-        FROM warehouses w JOIN KHO k ON k.MaKho = w.ma_kho
+        FROM danh_muc_kho w JOIN kho k ON k.MaKho = w.ma_kho
         WHERE k.TrangThai = 'Hoạt động' AND k.TrangThaiKho = 'Hoạt động'
         ORDER BY w.ma_kho
     ";
@@ -17,7 +17,7 @@ function inventoryPlanningWarehouses(PDO $db, bool $lock = false): array
 function inventoryPlanningWorkers(PDO $db, bool $lock = false): array
 {
     $sql = "
-        SELECT ma_tai_khoan, ten_nhan_vien FROM users
+        SELECT ma_tai_khoan, ten_nhan_vien FROM tai_khoan
         WHERE vai_tro = 'stocktaking' AND dang_hoat_dong = 1 ORDER BY ten_nhan_vien, ma_tai_khoan
     ";
     return $db->query($sql . ($lock ? ' FOR UPDATE' : ''))->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -42,7 +42,7 @@ function inventoryPlanningLots(PDO $db, array $codes, bool $lock = false): array
     $params = implode(', ', array_fill(0, count($codes), '?'));
     $stmt = $db->prepare("
         SELECT l.MaLo, l.MaKho, h.MaHangHoa, h.TenHangHoa, h.LoaiHang
-        FROM LOHANG l JOIN HANGHOA h ON h.MaHangHoa = l.MaHangHoa
+        FROM lo_hang l JOIN hang_hoa h ON h.MaHangHoa = l.MaHangHoa
         WHERE l.MaKho IN ({$params}) AND l.SoLuongTon > 0
         ORDER BY l.MaKho, h.MaHangHoa, l.MaLo
     " . ($lock ? ' FOR UPDATE' : ''));
@@ -91,15 +91,15 @@ function saveInventoryPlans(PDO $db, string $actor, string $date, array $codes, 
 
         $next = (int)$db->query("
             SELECT COALESCE(MAX(CAST(SUBSTRING(MaKeHoachKiemKe, 5) AS UNSIGNED)), 0) + 1
-            FROM KEHOACH_KIEMKE WHERE MaKeHoachKiemKe REGEXP '^KHKK[0-9]+$'
+            FROM ke_hoach_kiem_ke WHERE MaKeHoachKiemKe REGEXP '^KHKK[0-9]+$'
         ")->fetchColumn();
         $insert = $db->prepare("
-            INSERT INTO KEHOACH_KIEMKE
+            INSERT INTO ke_hoach_kiem_ke
                 (MaKeHoachKiemKe, TenKeHoachKiemKe, PhamViKiemKe, MaKho, NgayDuKien, ma_nguoi_lap, loai_kiem_ke)
             VALUES (?, ?, ?, ?, ?, ?, ?)
         ");
         $detail = $db->prepare("
-            INSERT INTO CHITIET_KEHOACH_KIEMKE (MaKeHoachKiemKe, MaHangHoa, MaLo, ma_nguoi_duoc_phan_cong)
+            INSERT INTO chi_tiet_ke_hoach_kiem_ke (MaKeHoachKiemKe, MaHangHoa, MaLo, ma_nguoi_duoc_phan_cong)
             VALUES (?, ?, ?, ?)
         ");
         $plans = [];

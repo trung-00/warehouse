@@ -2,7 +2,7 @@
 
 function inventoryExplanationReasons(PDO $db): array
 {
-    $names = $db->query('SELECT MaNguyenNhan, TenNguyenNhan FROM DANHMUC_NGUYENNHAN')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $names = $db->query('SELECT MaNguyenNhan, TenNguyenNhan FROM danh_muc_nguyen_nhan')->fetchAll(PDO::FETCH_KEY_PAIR);
     $reasons = ['negative' => [], 'positive' => []];
     $codesByDirection = [
         'negative' => ['NN001', 'NN003', 'NN005', 'NN006', 'NN007'],
@@ -20,7 +20,7 @@ function inventoryExplanationReport(PDO $db, string $code, bool $lock = false): 
 {
     $stmt = $db->prepare("
         SELECT b.MaBienBanKiemKe, b.TenKeHoachKiemKe, w.ten_kho AS TenKho, b.NgayLap, b.TrangThai
-        FROM BIENBAN_KIEMKE b JOIN warehouses w ON w.ma_kho = b.MaKho
+        FROM bien_ban_kiem_ke b JOIN danh_muc_kho w ON w.ma_kho = b.MaKho
         WHERE b.MaBienBanKiemKe = ?
     " . ($lock ? ' FOR UPDATE' : ''));
     $stmt->execute([$code]);
@@ -31,7 +31,7 @@ function inventoryExplanationLines(PDO $db, string $code, bool $lock = false): a
 {
     $stmt = $db->prepare("
         SELECT ma_chi_tiet AS id, MatHang, TenHang, TenLo, TonHeThong, ThucTe, ChenhLech, MaNguyenNhan, NoiDungGiaiTrinh
-        FROM CHITIET_BIENBAN_KIEMKE WHERE MaBienBanKiemKe = ? AND ChenhLech <> 0 ORDER BY ma_chi_tiet
+        FROM chi_tiet_bien_ban_kiem_ke WHERE MaBienBanKiemKe = ? AND ChenhLech <> 0 ORDER BY ma_chi_tiet
     " . ($lock ? ' FOR UPDATE' : ''));
     $stmt->execute([$code]);
     return $stmt->fetchAll();
@@ -39,9 +39,9 @@ function inventoryExplanationLines(PDO $db, string $code, bool $lock = false): a
 
 function inventoryExplanationPage(PDO $db, string $search, string $warehouse, string $from, string $to, int $page): array
 {
-    $source = " FROM BIENBAN_KIEMKE b JOIN warehouses w ON w.ma_kho = b.MaKho
+    $source = " FROM bien_ban_kiem_ke b JOIN danh_muc_kho w ON w.ma_kho = b.MaKho
         WHERE b.TrangThai = 'Có chênh lệch' AND EXISTS (
-            SELECT 1 FROM CHITIET_BIENBAN_KIEMKE d WHERE d.MaBienBanKiemKe = b.MaBienBanKiemKe AND d.ChenhLech <> 0)
+            SELECT 1 FROM chi_tiet_bien_ban_kiem_ke d WHERE d.MaBienBanKiemKe = b.MaBienBanKiemKe AND d.ChenhLech <> 0)
     ";
     $args = [];
     if ($search !== '') {
@@ -87,7 +87,7 @@ function submitInventoryExplanation(PDO $db, string $code, array $drafts): void
             throw new DomainException('Vui lòng giải trình đầy đủ tất cả các dòng chênh lệch.');
         }
         $reasons = inventoryExplanationReasons($db);
-        $update = $db->prepare('UPDATE CHITIET_BIENBAN_KIEMKE SET MaNguyenNhan = ?, NoiDungGiaiTrinh = ? WHERE ma_chi_tiet = ? AND MaBienBanKiemKe = ?');
+        $update = $db->prepare('UPDATE chi_tiet_bien_ban_kiem_ke SET MaNguyenNhan = ?, NoiDungGiaiTrinh = ? WHERE ma_chi_tiet = ? AND MaBienBanKiemKe = ?');
         $notes = $labels = [];
         foreach ($rows as $row) {
             $entry = $drafts[$row['id']] ?? null;
@@ -101,12 +101,12 @@ function submitInventoryExplanation(PDO $db, string $code, array $drafts): void
             $labels[$reason] = $options[$reason];
             $notes[$reason][] = "Lô {$row['TenLo']} ({$row['TenHang']})" . "\n" . $content;
         }
-        $db->prepare('DELETE FROM NGUYENNHAN_CHENHLECH WHERE MaBienBanKiemKe = ?')->execute([$report['MaBienBanKiemKe']]);
-        $summary = $db->prepare('INSERT INTO NGUYENNHAN_CHENHLECH (MaNguyenNhan, MaBienBanKiemKe, TenNguyenNhan, MoTaNguyenNhan) VALUES (?, ?, ?, ?)');
+        $db->prepare('DELETE FROM nguyen_nhan_chenh_lech WHERE MaBienBanKiemKe = ?')->execute([$report['MaBienBanKiemKe']]);
+        $summary = $db->prepare('INSERT INTO nguyen_nhan_chenh_lech (MaNguyenNhan, MaBienBanKiemKe, TenNguyenNhan, MoTaNguyenNhan) VALUES (?, ?, ?, ?)');
         foreach ($notes as $reason => $entries) {
             $summary->execute([$reason, $report['MaBienBanKiemKe'], $labels[$reason], implode("\n\n", $entries)]);
         }
-        $db->prepare("UPDATE BIENBAN_KIEMKE SET TrangThai = 'Chờ phê duyệt' WHERE MaBienBanKiemKe = ?")->execute([$report['MaBienBanKiemKe']]);
+        $db->prepare("UPDATE bien_ban_kiem_ke SET TrangThai = 'Chờ phê duyệt' WHERE MaBienBanKiemKe = ?")->execute([$report['MaBienBanKiemKe']]);
         if (!addNotification('director', null, null, 'Biên bản kiểm kê cần phê duyệt ' . $report['MaBienBanKiemKe'],
             'Bộ phận quản lý kho đã gửi giải trình chênh lệch để Ban giám đốc phê duyệt.', $db)) {
             throw new RuntimeException('Could not save inventory explanation notification.');

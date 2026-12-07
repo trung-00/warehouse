@@ -59,7 +59,7 @@ $report = null;
 $lines = $reasons = $validDrafts = [];
 $success = '';
 if ($code === '') {
-    $warehouses = $db->query('SELECT ma_kho, ten_kho FROM warehouses ORDER BY ten_kho')->fetchAll();
+    $warehouses = $db->query('SELECT ma_kho, ten_kho FROM danh_muc_kho ORDER BY ten_kho')->fetchAll();
     $list = $dateError ? ['rows' => [], 'total' => 0, 'page' => 1, 'last' => 1]
         : inventoryExplanationPage($db, $search, $warehouse, $from, $to, $page);
     $success = $_SESSION['inventory_explanation_success'] ?? '';

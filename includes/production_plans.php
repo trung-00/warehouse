@@ -67,16 +67,37 @@ function importProductionPlan(PDO $db, string $plannerId, array $input): array
         $identity[] = json_encode([mb_strtolower($name), $quantity, round($liters, 9), mb_strtolower($unit)], JSON_THROW_ON_ERROR);
     }
     sort($identity, SORT_STRING);
-    $stmt = $db->prepare("
-        INSERT INTO production_plans (ma_nguoi_lap, ma_bam_noi_dung, ten_tep, mat_hang_ke_hoach, tong_so_luong)
-        VALUES (?, ?, ?, ?, ?)
-        ON DUPLICATE KEY UPDATE ma_ke_hoach = LAST_INSERT_ID(ma_ke_hoach)
-    ");
-    $stmt->execute([
-        $plannerId, hash('sha256', implode("\n", $identity)), $fileName,
-        json_encode($items, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), array_sum(array_column($items, 'qty')),
-    ]);
-    return ['id' => (int)$db->lastInsertId(), 'reopened' => $stmt->rowCount() === 0];
+    $db->beginTransaction();
+    try {
+        $stmt = $db->prepare("
+            INSERT INTO ke_hoach_san_xuat (ma_nguoi_lap, ma_bam_noi_dung, ten_tep, mat_hang_ke_hoach, tong_so_luong)
+            VALUES (?, ?, ?, ?, ?)
+            ON DUPLICATE KEY UPDATE ma_ke_hoach = LAST_INSERT_ID(ma_ke_hoach)
+        ");
+        $stmt->execute([
+            $plannerId, hash('sha256', implode("\n", $identity)), $fileName,
+            json_encode($items, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), array_sum(array_column($items, 'qty')),
+        ]);
+        $id = (int)$db->lastInsertId();
+        $reopened = $stmt->rowCount() === 0;
+        if (!$reopened) {
+            $detail = $db->prepare("
+                INSERT INTO chi_tiet_ke_hoach_san_xuat
+                    (ma_ke_hoach, thu_tu, ma_thanh_pham, ten_thanh_pham, so_luong_yeu_cau, don_vi_tinh, dung_tich)
+                VALUES (?, ?, (SELECT MIN(MaHangHoa) FROM hang_hoa
+                               WHERE LoaiHang = 'Thành phẩm' AND TenHangHoa = ? HAVING COUNT(*) = 1),
+                        ?, ?, ?, ?)
+            ");
+            foreach ($items as $index => $item) {
+                $detail->execute([$id, $index + 1, $item['name'], $item['name'], $item['qty'], $item['unit'], $item['cap']]);
+            }
+        }
+        $db->commit();
+        return ['id' => $id, 'reopened' => $reopened];
+    } catch (Throwable $exception) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw $exception;
+    }
 }
 
 function productionPlan(PDO $db, string $plannerId, int $id, bool $lock = false): array
@@ -84,7 +105,7 @@ function productionPlan(PDO $db, string $plannerId, int $id, bool $lock = false)
     $sql = 'SELECT ma_ke_hoach AS id, ma_nguoi_lap AS planner_id, ma_bam_noi_dung AS content_hash,
                ten_tep AS file_name, mat_hang_ke_hoach AS plan_items, tong_so_luong AS quantity_total,
                ngay_tao AS created_at, ngay_xac_nhan AS confirmed_at
-            FROM production_plans WHERE ma_nguoi_lap = ? AND ma_ke_hoach = ?';
+            FROM ke_hoach_san_xuat WHERE ma_nguoi_lap = ? AND ma_ke_hoach = ?';
     $stmt = $db->prepare($lock ? $sql . ' FOR UPDATE' : $sql);
     $stmt->execute([$plannerId, $id]);
     $plan = $stmt->fetch();
@@ -127,8 +148,8 @@ function productionPlanList(PDO $db, string $plannerId, array $filters): array
     $stmt = $db->prepare("
         SELECT ma_ke_hoach AS id, ten_tep AS file_name, tong_so_luong AS quantity_total,
                ngay_tao AS created_at, ngay_xac_nhan AS confirmed_at, JSON_LENGTH(mat_hang_ke_hoach) AS item_count,
-               (SELECT COUNT(*) FROM production_stock_requests r WHERE r.ma_ke_hoach = p.ma_ke_hoach) AS request_count
-        FROM production_plans p WHERE $where ORDER BY p.ngay_tao DESC, p.ma_ke_hoach DESC
+               (SELECT COUNT(*) FROM yeu_cau_nhap_nguyen_lieu r WHERE r.ma_ke_hoach = p.ma_ke_hoach) AS request_count
+        FROM ke_hoach_san_xuat p WHERE $where ORDER BY p.ngay_tao DESC, p.ma_ke_hoach DESC
     ");
     $stmt->execute($params);
     return $stmt->fetchAll();
@@ -172,9 +193,9 @@ function productionMaterials(PDO $db, array $items): array
     $stmt = $db->prepare("
         SELECT h.MaHangHoa AS code, h.TenHangHoa AS name, h.DonViTinh AS unit,
                COALESCE(SUM(CASE WHEN w.ma_kho IS NOT NULL THEN t.SoLuongTon ELSE 0 END), 0) AS stock
-        FROM HANGHOA h
-        LEFT JOIN TONKHO t ON t.MaHangHoa = h.MaHangHoa
-        LEFT JOIN warehouses w ON w.ma_kho = t.MaKho AND w.loai_kho = 'nguyen_lieu'
+        FROM hang_hoa h
+        LEFT JOIN ton_kho t ON t.MaHangHoa = h.MaHangHoa
+        LEFT JOIN danh_muc_kho w ON w.ma_kho = t.MaKho AND w.loai_kho = 'nguyen_lieu'
         WHERE h.MaHangHoa IN ($placeholders)
         GROUP BY h.MaHangHoa, h.TenHangHoa, h.DonViTinh
         ORDER BY h.MaHangHoa
@@ -203,7 +224,7 @@ function productionRequests(PDO $db, int $id): array
     $stmt = $db->prepare('SELECT ma_yeu_cau AS id, ma_ke_hoach AS plan_id, ma_nguyen_lieu AS material_code,
                ten_nguyen_lieu AS material_name, don_vi_tinh AS unit, so_luong AS quantity,
                ngay_can AS needed_on, ghi_chu AS note, ngay_tao AS created_at
-        FROM production_stock_requests WHERE ma_ke_hoach = ? ORDER BY ma_yeu_cau');
+        FROM yeu_cau_nhap_nguyen_lieu WHERE ma_ke_hoach = ? ORDER BY ma_yeu_cau');
     $stmt->execute([$id]);
     return array_column($stmt->fetchAll(), null, 'material_code');
 }
@@ -229,7 +250,7 @@ function saveProductionStep(PDO $db, string $plannerId, int $id, string $action,
             if ($pending) {
                 throw new DomainException('Vui lòng gửi yêu cầu nhập kho cho tất cả nguyên liệu còn thiếu.');
             }
-            $stmt = $db->prepare('UPDATE production_plans SET ngay_xac_nhan = NOW() WHERE ma_ke_hoach = ?');
+            $stmt = $db->prepare('UPDATE ke_hoach_san_xuat SET ngay_xac_nhan = NOW() WHERE ma_ke_hoach = ?');
             $stmt->execute([$id]);
             $message = 'Đã xác nhận kế hoạch ' . productionCode($id) . '.';
         } elseif ($action === 'send_request') {
@@ -250,7 +271,7 @@ function saveProductionStep(PDO $db, string $plannerId, int $id, string $action,
                 throw new DomainException('Vui lòng nhập số lượng dương, ngày cần nhập hợp lệ và ghi chú tối đa 2.000 ký tự.');
             }
             $stmt = $db->prepare("
-                INSERT INTO production_stock_requests (ma_ke_hoach, ma_nguyen_lieu, ten_nguyen_lieu, don_vi_tinh, so_luong, ngay_can, ghi_chu)
+                INSERT INTO yeu_cau_nhap_nguyen_lieu (ma_ke_hoach, ma_nguyen_lieu, ten_nguyen_lieu, don_vi_tinh, so_luong, ngay_can, ghi_chu)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             ");
             $stmt->execute([$id, $code, $material['name'], $material['unit'], $quantity, $neededOn, $note]);

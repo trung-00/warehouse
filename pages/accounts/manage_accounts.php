@@ -80,8 +80,8 @@ try {
         SELECT u.ma_tai_khoan AS id, u.ten_nhan_vien AS full_name, u.ten_dang_nhap AS username,
                u.vai_tro AS role, u.dang_hoat_dong AS is_active, u.ma_kho AS warehouse_id,
                u.ngay_tao AS created_at, w.ten_kho AS warehouse_name
-        FROM users AS u
-        LEFT JOIN warehouses AS w ON w.ma_kho = u.ma_kho
+        FROM tai_khoan AS u
+        LEFT JOIN danh_muc_kho AS w ON w.ma_kho = u.ma_kho
         WHERE u.vai_tro <> 'purchaser'
         ORDER BY u.ngay_tao, u.ma_tai_khoan
     ")->fetchAll();
@@ -94,7 +94,7 @@ try {
         }
     }
     if ($view === 'add' || $view === 'edit') {
-        $warehouses = $db->query('SELECT ma_kho AS id, ten_kho AS name FROM warehouses ORDER BY ten_kho, ma_kho')->fetchAll();
+        $warehouses = $db->query('SELECT ma_kho AS id, ten_kho AS name FROM danh_muc_kho ORDER BY ten_kho, ma_kho')->fetchAll();
         if ($target && ($_SERVER['REQUEST_METHOD'] === 'GET' || $form === $emptyForm)) {
             $form = $target;
             $form['is_active'] = (int)$target['is_active'] === 1 ? '1' : '0';

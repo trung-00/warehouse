@@ -32,7 +32,7 @@ function nextWarehouseCode(PDO $db, string $prefix, ?string $legacyPrefix = null
     $digits = 20 - strlen($prefix);
     $stmt = $db->prepare("
         SELECT COALESCE(MAX(CAST(SUBSTRING(ma_kho, ?) AS UNSIGNED)), 0)
-        FROM warehouses WHERE ma_kho REGEXP ?
+        FROM danh_muc_kho WHERE ma_kho REGEXP ?
     ");
     $last = 0;
     foreach (array_filter([$prefix, $legacyPrefix]) as $format) {
@@ -46,9 +46,9 @@ function nextWarehouseCode(PDO $db, string $prefix, ?string $legacyPrefix = null
 function warehouseManagementSource(): string
 {
     return "
-        FROM warehouses w
-        JOIN KHO k ON k.MaKho = w.ma_kho
-        LEFT JOIN users u ON u.ma_tai_khoan = k.NhanVienPhuTrach
+        FROM danh_muc_kho w
+        JOIN kho k ON k.MaKho = w.ma_kho
+        LEFT JOIN tai_khoan u ON u.ma_tai_khoan = k.NhanVienPhuTrach
     ";
 }
 
@@ -72,11 +72,11 @@ function warehouseManagementStock(PDO $db, string $code, bool $lock = false): in
 {
     // Đối chiếu cả các lô và tồn tổng để thao tác không dựa vào số đã lưu từ lần xem trước.
     $suffix = $lock ? ' FOR UPDATE' : '';
-    $lots = $db->prepare('SELECT SoLuongTon FROM LOHANG WHERE MaKho = ? AND SoLuongTon > 0' . $suffix);
+    $lots = $db->prepare('SELECT SoLuongTon FROM lo_hang WHERE MaKho = ? AND SoLuongTon > 0' . $suffix);
     $lots->execute([$code]);
     $lotStock = array_sum($lots->fetchAll(PDO::FETCH_COLUMN));
 
-    $stock = $db->prepare('SELECT SoLuongTon FROM TONKHO WHERE MaKho = ? AND SoLuongTon > 0' . $suffix);
+    $stock = $db->prepare('SELECT SoLuongTon FROM ton_kho WHERE MaKho = ? AND SoLuongTon > 0' . $suffix);
     $stock->execute([$code]);
     return (int)max($lotStock, array_sum($stock->fetchAll(PDO::FETCH_COLUMN)));
 }
@@ -105,7 +105,7 @@ function saveWarehouseManagement(PDO $db, string $action, string $code, string $
     try {
         $db->beginTransaction();
         if ($adding) {
-            if ($identity['kind'] === 'loi' && $db->query("SELECT 1 FROM warehouses WHERE loai_kho = 'loi' LIMIT 1")->fetchColumn()) {
+            if ($identity['kind'] === 'loi' && $db->query("SELECT 1 FROM danh_muc_kho WHERE loai_kho = 'loi' LIMIT 1")->fetchColumn()) {
                 throw new DomainException('Hệ thống chỉ có một kho thành phẩm lỗi.');
             }
             $code = $identity['code'] ?? nextWarehouseCode($db, $identity['prefix'], $identity['legacy_prefix'] ?? null);
@@ -115,21 +115,21 @@ function saveWarehouseManagement(PDO $db, string $action, string $code, string $
             $warehouseName = $identity['generic']
                 ? $identity['name'] . ' ' . ltrim(substr($code, strlen($identity['prefix'])), '0')
                 : $identity['input_name'];
-            $duplicate = $db->prepare('SELECT 1 FROM warehouses WHERE ten_kho = ? LIMIT 1');
+            $duplicate = $db->prepare('SELECT 1 FROM danh_muc_kho WHERE ten_kho = ? LIMIT 1');
             $duplicate->execute([$warehouseName]);
             if ($duplicate->fetchColumn()) {
                 if (!$identity['generic']) throw new DomainException('Tên kho đã tồn tại. Vui lòng nhập tên kho khác.');
                 $warehouseName = $identity['name'] . ' (' . $code . ')';
             }
-            $insert = $db->prepare('INSERT INTO warehouses (ma_kho, ten_kho, loai_kho) VALUES (?, ?, ?)');
+            $insert = $db->prepare('INSERT INTO danh_muc_kho (ma_kho, ten_kho, loai_kho) VALUES (?, ?, ?)');
             $insert->execute([$code, $warehouseName, $identity['kind']]);
             $insert = $db->prepare("
-                INSERT INTO KHO (MaKho, TenKho, LoaiKho, KhuVuc, SucChua)
+                INSERT INTO kho (MaKho, TenKho, LoaiKho, KhuVuc, SucChua)
                 VALUES (?, ?, ?, ?, ?)
             ");
             $insert->execute([$code, $warehouseName, $identity['label'], $area, (int)$capacity]);
         } else {
-            $lookup = $db->prepare('SELECT TrangThaiKho, TrangThai FROM KHO WHERE MaKho = ? FOR UPDATE');
+            $lookup = $db->prepare('SELECT TrangThaiKho, TrangThai FROM kho WHERE MaKho = ? FOR UPDATE');
             $lookup->execute([$code]);
             $current = $lookup->fetch();
             if (!$current) throw new DomainException('Không tìm thấy kho.');
@@ -140,7 +140,7 @@ function saveWarehouseManagement(PDO $db, string $action, string $code, string $
                     throw new DomainException('Kho đã ngừng hoạt động.');
                 }
                 if ($stock > 0) throw new DomainException('Kho vẫn còn hàng. Vui lòng điều chuyển hết tồn kho trước khi ngừng hoạt động.');
-                $save = $db->prepare("UPDATE KHO SET TrangThaiKho = 'Ngừng hoạt động', TrangThai = 'Ngừng hoạt động' WHERE MaKho = ?");
+                $save = $db->prepare("UPDATE kho SET TrangThaiKho = 'Ngừng hoạt động', TrangThai = 'Ngừng hoạt động' WHERE MaKho = ?");
                 $save->execute([$code]);
             } elseif ((int)$capacity < $stock) {
                 throw new DomainException('Sức chứa mới không được nhỏ hơn lượng hàng đang lưu trong kho.');
@@ -149,11 +149,11 @@ function saveWarehouseManagement(PDO $db, string $action, string $code, string $
 
         if ($action !== 'stop') {
             // Người phụ trách có thể theo dõi nhiều kho. Quyền tác nghiệp lấy từ users.ma_kho.
-            $assignment = $db->prepare("SELECT ma_tai_khoan FROM users
+            $assignment = $db->prepare("SELECT ma_tai_khoan FROM tai_khoan
                 WHERE ma_tai_khoan = ? AND vai_tro = 'staff' AND dang_hoat_dong = 1 FOR UPDATE");
             $assignment->execute([$employee]);
             if (!$assignment->fetchColumn()) throw new DomainException('Vui lòng chọn nhân viên quản lý kho đang hoạt động.');
-            $save = $db->prepare('UPDATE KHO SET KhuVuc = ?, SucChua = ?, NhanVienPhuTrach = ? WHERE MaKho = ?');
+            $save = $db->prepare('UPDATE kho SET KhuVuc = ?, SucChua = ?, NhanVienPhuTrach = ? WHERE MaKho = ?');
             $save->execute([$area, (int)$capacity, $employee, $code]);
         }
         $db->commit();

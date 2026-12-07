@@ -44,7 +44,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['flash_error'] = 'Sức chứa tối đa phải lớn hơn 0.';
         } else {
             // Kiểm tra kho có tồn tại trong hệ thống không
-            $stmtCheckKho = $db->prepare("SELECT ma_kho FROM warehouses WHERE ma_kho = ?");
+            $stmtCheckKho = $db->prepare("SELECT ma_kho FROM danh_muc_kho WHERE ma_kho = ?");
             $stmtCheckKho->execute([$maKho]);
             if (!$stmtCheckKho->fetch()) {
                 $_SESSION['flash_error'] = 'Chỉ được chọn kho tồn tại và đang hoạt động.';
@@ -59,15 +59,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $last = (int)$db->query("
                             SELECT GREATEST(
                                 (SELECT COALESCE(MAX(CAST(SUBSTRING(maKe, 3) AS UNSIGNED)), 0)
-                                 FROM Ke WHERE maKe REGEXP '^KE[0-9]{1,18}$'),
+                                 FROM ke_luu_tru WHERE maKe REGEXP '^KE[0-9]{1,18}$'),
                                 (SELECT COALESCE(MAX(CAST(SUBSTRING(MaKe, 3) AS UNSIGNED)), 0)
-                                 FROM KELUUTRU WHERE MaKe REGEXP '^KE[0-9]{1,18}$')
+                                 FROM danh_muc_ke_luu_tru WHERE MaKe REGEXP '^KE[0-9]{1,18}$')
                             )
                         ")->fetchColumn();
                         if ($last >= 999999999999999999) throw new DomainException('Đã hết mã kệ có thể cấp.');
                         $maKe = warehouseNumberedCode('KE', $last + 1);
                         $stmtInsert = $db->prepare("
-                            INSERT INTO Ke (maKe, tenKe, maKho, khuVuc, viTri, loaiKe, sucChuaToiDa, sucChuaHienTai, loaiHangPhuHop, trangThai, ghiChu)
+                            INSERT INTO ke_luu_tru (maKe, tenKe, maKho, khuVuc, viTri, loaiKe, sucChuaToiDa, sucChuaHienTai, loaiHangPhuHop, trangThai, ghiChu)
                             VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
                         ");
                         $stmtInsert->execute([
@@ -104,7 +104,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $ghiChu         = trim($_POST['ghiChu'] ?? '');
 
         // Lấy thông tin kệ hiện tại
-        $stmtCurrent = $db->prepare("SELECT * FROM Ke WHERE maKe = ?");
+        $stmtCurrent = $db->prepare("SELECT * FROM ke_luu_tru WHERE maKe = ?");
         $stmtCurrent->execute([$maKe]);
         $currentShelf = $stmtCurrent->fetch();
 
@@ -121,7 +121,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             try {
                 // Không thay đổi mã kệ và sức chứa hiện tại
                 $stmtUpdate = $db->prepare("
-                    UPDATE Ke 
+                    UPDATE ke_luu_tru
                     SET tenKe = ?, maKho = ?, khuVuc = ?, viTri = ?, loaiKe = ?, sucChuaToiDa = ?, loaiHangPhuHop = ?, trangThai = ?, ghiChu = ?
                     WHERE maKe = ?
                 ");
@@ -142,7 +142,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'delete_shelf') {
         $maKe = trim($_POST['maKe'] ?? '');
 
-        $stmtCurrent = $db->prepare("SELECT * FROM Ke WHERE maKe = ?");
+        $stmtCurrent = $db->prepare("SELECT * FROM ke_luu_tru WHERE maKe = ?");
         $stmtCurrent->execute([$maKe]);
         $currentShelf = $stmtCurrent->fetch();
 
@@ -154,7 +154,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             try {
                 // Ưu tiên chuyển trạng thái thành "Ngừng sử dụng" thay vì xóa dữ liệu vĩnh viễn
-                $stmtDeactivate = $db->prepare("UPDATE Ke SET trangThai = 'Ngừng sử dụng' WHERE maKe = ?");
+                $stmtDeactivate = $db->prepare("UPDATE ke_luu_tru SET trangThai = 'Ngừng sử dụng' WHERE maKe = ?");
                 $stmtDeactivate->execute([$maKe]);
                 $_SESSION['flash_success'] = "Kệ '{$maKe}' đã được chuyển sang trạng thái 'Ngừng sử dụng' thành công.";
             } catch (Exception $e) {
@@ -203,8 +203,8 @@ if (!empty($filterTrangThai)) {
 
 $sql = "
     SELECT k.*, w.ten_kho AS TenKho
-    FROM Ke k
-    LEFT JOIN warehouses w ON k.maKho = w.ma_kho
+    FROM ke_luu_tru k
+    LEFT JOIN danh_muc_kho w ON k.maKho = w.ma_kho
 ";
 if (!empty($whereClauses)) {
     $sql .= " WHERE " . implode(" AND ", $whereClauses);
@@ -217,11 +217,11 @@ $stmtShelves->execute($params);
 $shelvesList = $stmtShelves->fetchAll();
 
 // Danh sách kho để đổ vào dropdown
-$warehouses = $db->query("SELECT ma_kho AS id, ten_kho AS name FROM warehouses ORDER BY ma_kho ASC")->fetchAll();
+$warehouses = $db->query("SELECT ma_kho AS id, ten_kho AS name FROM danh_muc_kho ORDER BY ma_kho ASC")->fetchAll();
 
 // Danh sách khu vực & loại kệ distinct để đổ vào bộ lọc
-$khuVucList = $db->query("SELECT DISTINCT khuVuc FROM Ke ORDER BY khuVuc ASC")->fetchAll(PDO::FETCH_COLUMN);
-$loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM Ke ORDER BY loaiKe ASC")->fetchAll(PDO::FETCH_COLUMN);
+$khuVucList = $db->query("SELECT DISTINCT khuVuc FROM ke_luu_tru ORDER BY khuVuc ASC")->fetchAll(PDO::FETCH_COLUMN);
+$loaiKeList = $db->query("SELECT DISTINCT loaiKe FROM ke_luu_tru ORDER BY loaiKe ASC")->fetchAll(PDO::FETCH_COLUMN);
 ?>
 <!DOCTYPE html>
 <html lang="vi">

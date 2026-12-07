@@ -116,7 +116,7 @@ $offset = 0;
 if ($code === '') {
     $summary = $db->query("
         SELECT w.loai_kho, COUNT(*)
-        FROM KEHOACH_KIEMKE k JOIN warehouses w ON w.ma_kho = k.MaKho
+        FROM ke_hoach_kiem_ke k JOIN danh_muc_kho w ON w.ma_kho = k.MaKho
         WHERE k.TrangThai = 'Chờ thực hiện' GROUP BY w.loai_kho
     ");
     $stats = $summary->fetchAll(PDO::FETCH_KEY_PAIR) + $stats;
@@ -141,7 +141,7 @@ if ($code === '' && $dateError === '') {
         $where .= ' AND k.NgayTao <= ?';
         $args[] = $to . ' 23:59:59';
     }
-    $source = ' FROM KEHOACH_KIEMKE k JOIN warehouses w ON w.ma_kho = k.MaKho';
+    $source = ' FROM ke_hoach_kiem_ke k JOIN danh_muc_kho w ON w.ma_kho = k.MaKho';
     $count = $db->prepare('SELECT COUNT(*)' . $source . $where);
     $count->execute($args);
     $visibleCount = (int)$count->fetchColumn();
@@ -150,7 +150,7 @@ if ($code === '' && $dateError === '') {
     $offset = ($page - 1) * $pageSize;
     $list = $db->prepare("
         SELECT k.MaKeHoachKiemKe, k.TenKeHoachKiemKe, k.NgayTao, k.NgayDuKien, w.ten_kho AS TenKho,
-               (SELECT COUNT(DISTINCT d.MaHangHoa) FROM CHITIET_KEHOACH_KIEMKE d
+               (SELECT COUNT(DISTINCT d.MaHangHoa) FROM chi_tiet_ke_hoach_kiem_ke d
                 WHERE d.MaKeHoachKiemKe = k.MaKeHoachKiemKe) AS SoMatHang
         {$source} {$where}
         ORDER BY k.NgayDuKien IS NULL, k.NgayDuKien, k.MaKeHoachKiemKe

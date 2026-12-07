@@ -29,8 +29,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 SELECT u.ma_tai_khoan AS id, u.ten_nhan_vien AS full_name, u.ten_dang_nhap AS username,
                        u.mat_khau AS password, u.vai_tro AS role, u.ma_kho AS warehouse_id,
                        w.ten_kho AS warehouse_name
-                FROM users u 
-                LEFT JOIN warehouses w ON u.ma_kho = w.ma_kho
+                FROM tai_khoan u
+                LEFT JOIN danh_muc_kho w ON u.ma_kho = w.ma_kho
                 WHERE u.ten_dang_nhap = ? AND u.dang_hoat_dong = 1 AND u.vai_tro <> 'purchaser'
             ");
             $stmt->execute([$username]);

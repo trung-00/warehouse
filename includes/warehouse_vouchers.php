@@ -21,15 +21,15 @@ function warehouseVoucherSource(string $type, array $filters): array
         SELECT 'in' AS direction, p.ma_phieu_nhap AS code, p.ngay_lap AS created_on,
                p.trang_thai AS status, p.ten_nguoi_lap AS created_by,
                (SELECT GROUP_CONCAT(DISTINCT l.ma_kho ORDER BY l.ma_kho SEPARATOR ', ')
-                FROM stock_receipt_lines l WHERE l.ma_phieu_nhap = p.ma_phieu_nhap) AS warehouse_code,
+                FROM chi_tiet_phieu_nhap_kho l WHERE l.ma_phieu_nhap = p.ma_phieu_nhap) AS warehouse_code,
                (SELECT GROUP_CONCAT(DISTINCT COALESCE(w.ten_kho, l.ten_kho) ORDER BY l.ma_kho SEPARATOR ', ')
-                FROM stock_receipt_lines l LEFT JOIN warehouses w ON w.ma_kho = l.ma_kho
+                FROM chi_tiet_phieu_nhap_kho l LEFT JOIN danh_muc_kho w ON w.ma_kho = l.ma_kho
                 WHERE l.ma_phieu_nhap = p.ma_phieu_nhap) AS warehouse_name
-        FROM stock_receipts p
+        FROM phieu_nhap_kho p
     " : "
         SELECT 'out' AS direction, p.MaPhieu AS code, p.NgayLap AS created_on, p.TrangThaiPhieu AS status,
                p.NguoiLap AS created_by, p.MaKho AS warehouse_code, w.ten_kho AS warehouse_name
-        FROM PHIEUXUATKHO p JOIN warehouses w ON w.ma_kho = p.MaKho
+        FROM phieu_xuat_kho p JOIN danh_muc_kho w ON w.ma_kho = p.MaKho
     ";
     $where = $params = [];
     if (isset($filters['code'])) {
@@ -59,14 +59,14 @@ function warehouseVoucherSource(string $type, array $filters): array
             $lines[] = 'l.ma_hang_hoa = ?';
             $params[] = $goods;
         }
-        $where[] = 'EXISTS (SELECT 1 FROM stock_receipt_lines l WHERE ' . implode(' AND ', $lines) . ')';
+        $where[] = 'EXISTS (SELECT 1 FROM chi_tiet_phieu_nhap_kho l WHERE ' . implode(' AND ', $lines) . ')';
     } elseif (!$incoming) {
         if ($warehouse !== '') {
             $where[] = 'p.MaKho = ?';
             $params[] = $warehouse;
         }
         if ($goods !== '') {
-            $where[] = 'EXISTS (SELECT 1 FROM CHITIETPHIEUXUATKHO l WHERE l.MaPhieu = p.MaPhieu AND l.MaHangHoa = ?)';
+            $where[] = 'EXISTS (SELECT 1 FROM chi_tiet_phieu_xuat_kho l WHERE l.MaPhieu = p.MaPhieu AND l.MaHangHoa = ?)';
             $params[] = $goods;
         }
     }
@@ -104,11 +104,11 @@ function warehouseVoucherDetail(PDO $db, string $type, string $code): ?array
     $lines = $db->prepare($type === 'in' ? "
         SELECT ma_hang_hoa AS item_code, ten_hang_hoa AS item_name, ma_lo AS lot_code,
                so_luong_thuc_nhan AS quantity, don_vi_tinh AS unit
-        FROM stock_receipt_lines WHERE ma_phieu_nhap = ? ORDER BY so_thu_tu
+        FROM chi_tiet_phieu_nhap_kho WHERE ma_phieu_nhap = ? ORDER BY so_thu_tu
     " : "
         SELECT d.MaHangHoa AS item_code, h.TenHangHoa AS item_name, d.MaLo AS lot_code,
                d.SoLuongXuat AS quantity, h.DonViTinh AS unit
-        FROM CHITIETPHIEUXUATKHO d JOIN HANGHOA h ON h.MaHangHoa = d.MaHangHoa
+        FROM chi_tiet_phieu_xuat_kho d JOIN hang_hoa h ON h.MaHangHoa = d.MaHangHoa
         WHERE d.MaPhieu = ? ORDER BY d.MaHangHoa, d.MaLo
     ");
     $lines->execute([$voucher['code']]);

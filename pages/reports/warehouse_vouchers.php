@@ -52,15 +52,15 @@ $warehouses = $goods = [];
 $detail = null;
 $list = ['rows' => [], 'total' => 0, 'last' => 1, 'page' => 1, 'offset' => 0];
 try {
-    $warehouses = $db->query('SELECT ma_kho, ten_kho FROM warehouses ORDER BY ma_kho')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $warehouses = $db->query('SELECT ma_kho, ten_kho FROM danh_muc_kho ORDER BY ma_kho')->fetchAll(PDO::FETCH_KEY_PAIR);
     $goods = $db->query("
         SELECT catalog.code, COALESCE(h.TenHangHoa, catalog.snapshot) AS item_name
         FROM (
-            SELECT MaHangHoa AS code, TenHangHoa AS snapshot FROM HANGHOA
+            SELECT MaHangHoa AS code, TenHangHoa AS snapshot FROM hang_hoa
             UNION ALL
-            SELECT ma_hang_hoa, MAX(ten_hang_hoa) FROM stock_receipt_lines GROUP BY ma_hang_hoa
+            SELECT ma_hang_hoa, MAX(ten_hang_hoa) FROM chi_tiet_phieu_nhap_kho GROUP BY ma_hang_hoa
         ) catalog
-        LEFT JOIN HANGHOA h ON h.MaHangHoa = catalog.code
+        LEFT JOIN hang_hoa h ON h.MaHangHoa = catalog.code
         GROUP BY catalog.code, h.TenHangHoa, COALESCE(h.TenHangHoa, catalog.snapshot)
         ORDER BY catalog.code
     ")->fetchAll(PDO::FETCH_KEY_PAIR);

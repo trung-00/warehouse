@@ -23,8 +23,8 @@ function isLoggedIn() {
     $stmt = getDB()->prepare("
         SELECT u.ten_nhan_vien AS full_name, u.ten_dang_nhap AS username, u.vai_tro AS role,
                u.ma_kho AS warehouse_id, w.ten_kho AS warehouse_name
-        FROM users AS u
-        LEFT JOIN warehouses AS w ON w.ma_kho = u.ma_kho
+        FROM tai_khoan AS u
+        LEFT JOIN danh_muc_kho AS w ON w.ma_kho = u.ma_kho
         WHERE u.ma_tai_khoan = ? AND u.dang_hoat_dong = 1 AND u.vai_tro <> 'purchaser'
     ");
     $stmt->execute([$id]);
@@ -207,7 +207,7 @@ function addNotification($recipientRole, $recipientId, $incidentId, $title, $mes
     try {
         $db ??= getDB();
         $stmt = $db->prepare("
-            INSERT INTO notifications (vai_tro_nhan, ma_nguoi_nhan, ma_su_co, tieu_de, noi_dung)
+            INSERT INTO thong_bao (vai_tro_nhan, ma_nguoi_nhan, ma_su_co, tieu_de, noi_dung)
             VALUES (?, ?, ?, ?, ?)
         ");
         $stmt->execute([$recipientRole, $recipientId, $incidentId, $title, $message]);
@@ -226,13 +226,13 @@ function getUnreadNotificationCount($role, $userId = null) {
         $db = getDB();
         if ($userId) {
             $stmt = $db->prepare("
-                SELECT COUNT(*) FROM notifications 
+                SELECT COUNT(*) FROM thong_bao
                 WHERE ((vai_tro_nhan = ? AND ma_nguoi_nhan IS NULL) OR ma_nguoi_nhan = ?) AND da_doc = 0
             ");
             $stmt->execute([$role, $userId]);
         } else {
             $stmt = $db->prepare("
-                SELECT COUNT(*) FROM notifications 
+                SELECT COUNT(*) FROM thong_bao
                 WHERE vai_tro_nhan = ? AND ma_nguoi_nhan IS NULL AND da_doc = 0
             ");
             $stmt->execute([$role]);

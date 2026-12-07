@@ -32,13 +32,13 @@ function getSuggestedBatchesFEFO($maKho, $maHangHoa, $soLuongYeuCau) {
             l.MaKho,
             k.TenKho,
             COALESCE(ke.TenKe, 'Chưa xếp kệ') AS KeLuuTru
-        FROM LOHANG l
-        JOIN HANGHOA h ON l.MaHangHoa = h.MaHangHoa
-        JOIN KHO k ON l.MaKho = k.MaKho
-        LEFT JOIN KELUUTRU ke ON l.MaKe = ke.MaKe
+        FROM lo_hang l
+        JOIN hang_hoa h ON l.MaHangHoa = h.MaHangHoa
+        JOIN kho k ON l.MaKho = k.MaKho
+        LEFT JOIN danh_muc_ke_luu_tru ke ON l.MaKe = ke.MaKe
         WHERE l.MaKho = ? AND l.MaHangHoa = ? AND l.SoLuongTon > 0
             AND l.HanSuDung >= CURDATE()
-            AND EXISTS (SELECT 1 FROM warehouses w WHERE w.ma_kho = l.MaKho AND w.loai_kho IN ('thanh_pham', 'nguyen_lieu'))
+            AND EXISTS (SELECT 1 FROM danh_muc_kho w WHERE w.ma_kho = l.MaKho AND w.loai_kho IN ('thanh_pham', 'nguyen_lieu'))
         ORDER BY l.HanSuDung ASC, l.NgayNhap ASC
     ");
     $stmt->execute([$maKho, $maHangHoa]);
@@ -77,7 +77,7 @@ function generateMaPhieuXuatKho() {
     $db = getDB();
     $stmt = $db->query("
         SELECT COALESCE(MAX(CAST(SUBSTRING(MaPhieu, 4) AS UNSIGNED)), 0)
-        FROM PHIEUXUATKHO WHERE MaPhieu REGEXP '^PXK[0-9]+$'
+        FROM phieu_xuat_kho WHERE MaPhieu REGEXP '^PXK[0-9]+$'
     ");
     return warehouseNumberedCode('PXK', (int)$stmt->fetchColumn() + 1);
 }

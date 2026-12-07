@@ -29,9 +29,9 @@ if (empty($maPhieuYeuCau)) {
 // Lấy thông tin phiếu yêu cầu
 $stmtYc = $db->prepare("
     SELECT p.*, k.TenKho, px.MaPhieu AS DaCoPhieuXuat
-    FROM PHIEUYEUCAUKHO p
-    JOIN KHO k ON p.MaKho = k.MaKho
-    LEFT JOIN PHIEUXUATKHO px ON p.MaPhieuYeuCau = px.MaPhieuYeuCau
+    FROM yeu_cau_xuat_kho p
+    JOIN kho k ON p.MaKho = k.MaKho
+    LEFT JOIN phieu_xuat_kho px ON p.MaPhieuYeuCau = px.MaPhieuYeuCau
     WHERE p.MaPhieuYeuCau = ? AND p.MaKho = ?
 ");
 $stmtYc->execute([$maPhieuYeuCau, $maKhoNhanVien]);
@@ -73,9 +73,9 @@ $stmtCt = $db->prepare("
         h.DonViTinh,
         h.LoaiHang,
         COALESCE(tk.SoLuongTon, 0) AS SoLuongTonKho
-    FROM CHITIETPHIEUYEUCAUKHO ct
-    JOIN HANGHOA h ON ct.MaHangHoa = h.MaHangHoa
-    LEFT JOIN TONKHO tk ON (tk.MaKho = ? AND tk.MaHangHoa = ct.MaHangHoa)
+    FROM chi_tiet_yeu_cau_xuat_kho ct
+    JOIN hang_hoa h ON ct.MaHangHoa = h.MaHangHoa
+    LEFT JOIN ton_kho tk ON (tk.MaKho = ? AND tk.MaHangHoa = ct.MaHangHoa)
     WHERE ct.MaPhieuYeuCau = ?
 ");
 $stmtCt->execute([$maKhoNhanVien, $maPhieuYeuCau]);
@@ -133,10 +133,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // Khóa các dòng LOHANG để tránh tranh chấp (SELECT FOR UPDATE)
                 $stmtLock = $db->prepare("
                     SELECT MaLo, SoLuongTon, HanSuDung, NgayNhap 
-                    FROM LOHANG 
+                    FROM lo_hang
                     WHERE MaKho = ? AND MaHangHoa = ? AND SoLuongTon > 0 
                         AND HanSuDung >= CURDATE()
-                        AND EXISTS (SELECT 1 FROM warehouses w WHERE w.ma_kho = LOHANG.MaKho AND w.loai_kho IN ('thanh_pham', 'nguyen_lieu'))
+                        AND EXISTS (SELECT 1 FROM danh_muc_kho w WHERE w.ma_kho = lo_hang.MaKho AND w.loai_kho IN ('thanh_pham', 'nguyen_lieu'))
                     ORDER BY HanSuDung ASC, NgayNhap ASC
                     FOR UPDATE
                 ");
@@ -188,7 +188,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             // 2. Lưu thông tin phiếu xuất kho
             $stmtInsertPX = $db->prepare("
-                INSERT INTO PHIEUXUATKHO (
+                INSERT INTO phieu_xuat_kho (
                     MaPhieu, LoaiPhieu, NgayLap, TrangThaiPhieu, NguoiLap, MaKho, NgayXuat, MaPhieuYeuCau, GhiChu
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ");
@@ -199,18 +199,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             // 3, 4, 5: Lưu chi tiết phiếu xuất kho, cập nhật số lượng tồn từng lô và tồn kho tổng
             $stmtInsertCTPX = $db->prepare("
-                INSERT INTO CHITIETPHIEUXUATKHO (MaPhieu, MaHangHoa, MaLo, SoLuongXuat)
+                INSERT INTO chi_tiet_phieu_xuat_kho (MaPhieu, MaHangHoa, MaLo, SoLuongXuat)
                 VALUES (?, ?, ?, ?)
             ");
 
             $stmtUpdateLoHang = $db->prepare("
-                UPDATE LOHANG 
+                UPDATE lo_hang
                 SET SoLuongTon = SoLuongTon - ? 
                 WHERE MaLo = ? AND MaKho = ?
             ");
 
             $stmtUpdateTonKho = $db->prepare("
-                UPDATE TONKHO 
+                UPDATE ton_kho
                 SET SoLuongTon = SoLuongTon - ? 
                 WHERE MaKho = ? AND MaHangHoa = ?
             ");
@@ -227,7 +227,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             // 6. Cập nhật trạng thái yêu cầu xuất kho thành "Đã duyệt"
             $stmtUpdateYc = $db->prepare("
-                UPDATE PHIEUYEUCAUKHO 
+                UPDATE yeu_cau_xuat_kho
                 SET TrangThaiYeuCau = 'Đã duyệt' 
                 WHERE MaPhieuYeuCau = ?
             ");

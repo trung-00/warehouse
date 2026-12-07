@@ -13,10 +13,10 @@ function warehouseRequestSource(string $type, bool $scopeWarehouse): string
                    u.ten_nhan_vien AS reviewer, y.thoi_gian_duyet AS reviewed_at, y.ly_do_tu_choi AS rejection, y.ghi_chu AS note,
                    y.ma_kho AS warehouse_id, p.ma_nguoi_lap AS sender_id,
                    'nguyen_lieu' AS warehouse_kind, y.ma_ke_hoach AS plan_id
-            FROM production_stock_requests y
-            JOIN production_plans p ON p.ma_ke_hoach = y.ma_ke_hoach
-            LEFT JOIN warehouses w ON w.ma_kho = y.ma_kho
-            LEFT JOIN users u ON u.ma_tai_khoan = y.ma_nguoi_duyet
+            FROM yeu_cau_nhap_nguyen_lieu y
+            JOIN ke_hoach_san_xuat p ON p.ma_ke_hoach = y.ma_ke_hoach
+            LEFT JOIN danh_muc_kho w ON w.ma_kho = y.ma_kho
+            LEFT JOIN tai_khoan u ON u.ma_tai_khoan = y.ma_nguoi_duyet
         " . ($scopeWarehouse ? ' WHERE y.ma_kho = ?' : '');
     }
     if ($type === 'nhap') {
@@ -32,8 +32,8 @@ function warehouseRequestSource(string $type, bool $scopeWarehouse): string
                    y.ma_kho AS warehouse_id, y.ma_nguoi_lap AS sender_id,
                    'thanh_pham' AS warehouse_kind, NULL AS plan_id
             FROM yeu_cau_nhap_thanh_pham y
-            JOIN warehouses w ON w.ma_kho = y.ma_kho
-            LEFT JOIN users u ON u.ma_tai_khoan = y.ma_nguoi_duyet
+            JOIN danh_muc_kho w ON w.ma_kho = y.ma_kho
+            LEFT JOIN tai_khoan u ON u.ma_tai_khoan = y.ma_nguoi_duyet
         " . ($scopeWarehouse ? ' WHERE y.ma_kho = ?' : '');
     }
 
@@ -47,9 +47,9 @@ function warehouseRequestSource(string $type, bool $scopeWarehouse): string
                y.MaKho AS warehouse_id, y.MaNguoiLap AS sender_id,
                IF(y.MaKeHoachSanXuat IS NULL, w.loai_kho, 'nguyen_lieu') AS warehouse_kind,
                y.MaKeHoachSanXuat AS plan_id
-        FROM PHIEUYEUCAUKHO y
-        LEFT JOIN warehouses w ON w.ma_kho = y.MaKho
-        LEFT JOIN users u ON u.ma_tai_khoan = y.MaNguoiDuyet
+        FROM yeu_cau_xuat_kho y
+        LEFT JOIN danh_muc_kho w ON w.ma_kho = y.MaKho
+        LEFT JOIN tai_khoan u ON u.ma_tai_khoan = y.MaNguoiDuyet
         WHERE y.LoaiYeuCau = 'Xuất kho'
     " . ($scopeWarehouse ? ' AND y.MaKho = ?' : '');
 }
@@ -95,7 +95,7 @@ function readWarehouseRequest(PDO $db, ?string $warehouse, string $type, string 
         $items = $db->prepare('
             SELECT y.ma_nguyen_lieu AS code, y.ten_nguyen_lieu AS name, h.DungTich AS capacity,
                    y.don_vi_tinh AS unit, NULL AS expiry, y.so_luong AS quantity
-            FROM production_stock_requests y LEFT JOIN HANGHOA h ON h.MaHangHoa = y.ma_nguyen_lieu
+            FROM yeu_cau_nhap_nguyen_lieu y LEFT JOIN hang_hoa h ON h.MaHangHoa = y.ma_nguyen_lieu
             WHERE y.ma_yeu_cau = ?
         ');
         $items->execute([$request['request_id']]);
@@ -105,7 +105,7 @@ function readWarehouseRequest(PDO $db, ?string $warehouse, string $type, string 
                    DATE_FORMAT(l.han_su_dung, '%d/%m/%Y') AS expiry, l.han_su_dung AS expiry_on, ct.so_luong AS quantity
             FROM chi_tiet_yeu_cau_nhap_thanh_pham ct
             JOIN lo_thanh_pham_xuong l ON l.ma_lo = ct.ma_lo
-            JOIN HANGHOA h ON h.MaHangHoa = l.ma_hang_hoa
+            JOIN hang_hoa h ON h.MaHangHoa = l.ma_hang_hoa
             WHERE ct.ma_yeu_cau = ? ORDER BY ct.thu_tu
         ");
         $items->execute([$request['request_id']]);
@@ -114,12 +114,12 @@ function readWarehouseRequest(PDO $db, ?string $warehouse, string $type, string 
             SELECT h.MaHangHoa AS code, h.TenHangHoa AS name, h.DungTich AS capacity, h.DonViTinh AS unit,
                    ct.SoLuongYeuCau AS quantity,
                    (SELECT GROUP_CONCAT(DISTINCT DATE_FORMAT(l.HanSuDung, '%d/%m/%Y') ORDER BY l.HanSuDung SEPARATOR ', ')
-                    FROM PHIEUXUATKHO px
-                    JOIN CHITIETPHIEUXUATKHO x ON x.MaPhieu = px.MaPhieu
-                    JOIN LOHANG l ON l.MaLo = x.MaLo
+                    FROM phieu_xuat_kho px
+                    JOIN chi_tiet_phieu_xuat_kho x ON x.MaPhieu = px.MaPhieu
+                    JOIN lo_hang l ON l.MaLo = x.MaLo
                     WHERE px.MaPhieuYeuCau = ct.MaPhieuYeuCau AND x.MaHangHoa = ct.MaHangHoa) AS expiry
-            FROM CHITIETPHIEUYEUCAUKHO ct
-            JOIN HANGHOA h ON h.MaHangHoa = ct.MaHangHoa
+            FROM chi_tiet_yeu_cau_xuat_kho ct
+            JOIN hang_hoa h ON h.MaHangHoa = ct.MaHangHoa
             WHERE ct.MaPhieuYeuCau = ? ORDER BY h.MaHangHoa
         ");
         $items->execute([$request['code']]);

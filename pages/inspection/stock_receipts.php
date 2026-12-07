@@ -43,7 +43,7 @@ if ($filters['q'] !== '') {
     $params[] = normalizeWarehouseReference($filters['q']);
 }
 if ($filters['warehouse'] !== '') {
-    $predicates[] = 'EXISTS (SELECT 1 FROM stock_receipt_lines AS w WHERE w.ma_phieu_nhap = r.ma_phieu_nhap AND w.ma_kho = ?)';
+    $predicates[] = 'EXISTS (SELECT 1 FROM chi_tiet_phieu_nhap_kho AS w WHERE w.ma_phieu_nhap = r.ma_phieu_nhap AND w.ma_kho = ?)';
     $params[] = $filters['warehouse'];
 }
 if (isset($statuses[$filters['status']])) {
@@ -93,12 +93,12 @@ try {
     $db = getDB();
     $warehouses = $db->query('
         SELECT ma_kho AS warehouse_id, MAX(ten_kho) AS warehouse_name
-        FROM stock_receipt_lines GROUP BY ma_kho ORDER BY warehouse_name
+        FROM chi_tiet_phieu_nhap_kho GROUP BY ma_kho ORDER BY warehouse_name
     ')->fetchAll();
 
     if (!$errors) {
         $where = $predicates ? ' WHERE ' . implode(' AND ', $predicates) : '';
-        $count = $db->prepare("SELECT COUNT(*) FROM stock_receipts AS r $where");
+        $count = $db->prepare("SELECT COUNT(*) FROM phieu_nhap_kho AS r $where");
         $count->execute($params);
         $total = (int)$count->fetchColumn();
         $lastPage = max(1, (int)ceil($total / $perPage));
@@ -108,8 +108,8 @@ try {
             SELECT r.ma_phieu_nhap AS receipt_code, r.ma_phieu_yeu_cau AS request_code,
                    r.ngay_nhap AS received_on, r.ten_nguoi_lap AS created_by_name, r.trang_thai AS status,
                    (SELECT GROUP_CONCAT(DISTINCT l.ten_kho ORDER BY l.ten_kho SEPARATOR ', ')
-                    FROM stock_receipt_lines AS l WHERE l.ma_phieu_nhap = r.ma_phieu_nhap) AS warehouse_names
-            FROM stock_receipts AS r $where
+                    FROM chi_tiet_phieu_nhap_kho AS l WHERE l.ma_phieu_nhap = r.ma_phieu_nhap) AS warehouse_names
+            FROM phieu_nhap_kho AS r $where
             ORDER BY r.ngay_nhap DESC, r.ma_phieu_nhap DESC LIMIT $perPage OFFSET $offset
         ");
         $list->execute($params);
@@ -121,7 +121,7 @@ try {
             $detail = $db->prepare('SELECT ma_phieu_nhap AS receipt_code, ma_phieu_yeu_cau AS request_code, ngay_lap AS created_on,
                 ngay_nhap AS received_on, ten_nguoi_lap AS created_by_name, bo_phan_gui AS sender_department,
                 nguon_nhap AS source_name, trang_thai AS status, ly_do_nhap_thieu AS shortage_reason
-                FROM stock_receipts WHERE ma_phieu_nhap = ?');
+                FROM phieu_nhap_kho WHERE ma_phieu_nhap = ?');
             $detail->execute([$selectedReceipt]);
             $receipt = $detail->fetch();
         }
@@ -132,7 +132,7 @@ try {
                        don_vi_tinh AS unit, ma_lo AS lot_code, so_luong_yeu_cau AS requested_qty,
                        so_luong_thuc_nhan AS received_qty, ma_ke AS shelf_code,
                        so_luong_thuc_nhan < so_luong_yeu_cau AS is_short
-                FROM stock_receipt_lines WHERE ma_phieu_nhap = ? ORDER BY so_thu_tu
+                FROM chi_tiet_phieu_nhap_kho WHERE ma_phieu_nhap = ? ORDER BY so_thu_tu
             ');
             $items->execute([$receipt['receipt_code']]);
             $lines = $items->fetchAll();

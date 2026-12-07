@@ -19,9 +19,9 @@ function warehouseWarnings(PDO $db, array $user): array
                h.MaHangHoa AS product_code, h.TenHangHoa AS product_name, h.LoaiHang AS product_type,
                h.DonViTinh AS unit, l.SoLuongTon AS quantity, l.HanSuDung AS expiry, l.NgaySanXuat AS manufactured,
                DATEDIFF(l.HanSuDung, CURDATE()) AS remaining_days
-        FROM LOHANG l
-        JOIN HANGHOA h ON h.MaHangHoa = l.MaHangHoa
-        JOIN warehouses w ON w.ma_kho = l.MaKho
+        FROM lo_hang l
+        JOIN hang_hoa h ON h.MaHangHoa = l.MaHangHoa
+        JOIN danh_muc_kho w ON w.ma_kho = l.MaKho
         WHERE l.SoLuongTon > 0 AND l.HanSuDung <= DATE_ADD(CURDATE(), INTERVAL $days DAY) AND $rule
         ORDER BY w.ma_kho, l.HanSuDung, l.MaLo
     ");
@@ -32,10 +32,10 @@ function warehouseWarnings(PDO $db, array $user): array
         SELECT 'kho_day' AS kind, w.ma_kho AS warehouse_id, w.ten_kho AS warehouse_name, h.MaHangHoa AS row_key, NULL AS lot,
                h.MaHangHoa AS product_code, h.TenHangHoa AS product_name, h.LoaiHang AS product_type, h.DonViTinh AS unit,
                t.SoLuongTon AS quantity, NULL AS expiry, NULL AS manufactured, k.SucChua AS capacity, totals.stock AS warehouse_stock
-        FROM warehouses w JOIN KHO k ON k.MaKho = w.ma_kho
-        JOIN (SELECT MaKho, SUM(SoLuongTon) AS stock FROM TONKHO GROUP BY MaKho) totals ON totals.MaKho = w.ma_kho
-        JOIN TONKHO t ON t.MaKho = w.ma_kho AND t.SoLuongTon > 0
-        JOIN HANGHOA h ON h.MaHangHoa = t.MaHangHoa
+        FROM danh_muc_kho w JOIN kho k ON k.MaKho = w.ma_kho
+        JOIN (SELECT MaKho, SUM(SoLuongTon) AS stock FROM ton_kho GROUP BY MaKho) totals ON totals.MaKho = w.ma_kho
+        JOIN ton_kho t ON t.MaKho = w.ma_kho AND t.SoLuongTon > 0
+        JOIN hang_hoa h ON h.MaHangHoa = t.MaHangHoa
         WHERE k.SucChua > 0 AND totals.stock * 100 >= k.SucChua * $percent
           AND k.TrangThaiKho = 'Hoạt động' AND k.TrangThai = 'Hoạt động' AND $rule
         ORDER BY w.ma_kho, t.SoLuongTon DESC, h.MaHangHoa
