@@ -1,0 +1,21 @@
+DANH SÁCH TÀI KHOẢN MẪU
+Nguồn dữ liệu: warehouse_db.sql
+
+Username | Password | Vai trò / Kho phụ trách
+admin | 123 | Quản trị viên
+quanly | 123 | Bộ phận quản lý kho
+nv01 | 123 | Nhân viên quản lý kho - Kho thành phẩm 1 và Kho thành phẩm lỗi
+nv02 | 123 | Nhân viên quản lý kho - Kho thành phẩm 2
+nv03 | 123 | Nhân viên quản lý kho - Kho thành phẩm 3
+nv04 | 123 | Nhân viên quản lý kho - Kho thành phẩm 4
+nv05 | 123 | Nhân viên quản lý kho - Kho thành phẩm 5
+nv06 | 123 | Nhân viên quản lý kho - Kho nguyên liệu 1
+nv07 | 123 | Nhân viên quản lý kho - Kho nguyên liệu 2
+nv08 | 123 | Nhân viên quản lý kho - Kho nguyên liệu 3
+nv09 | 123 | Nhân viên quản lý kho - Kho nguyên liệu 4
+nv10 | 123 | Nhân viên quản lý kho - Kho nguyên liệu 5
+giamdoc | 123 | Ban giám đốc
+kiemke | 123 | Bộ phận kiểm kê
+kehoach | 123 | Bộ phận lập kế hoạch
+kiemdinh | 123 | Bộ phận kiểm định
+xuong | 123 | Xưởng sản xuất
